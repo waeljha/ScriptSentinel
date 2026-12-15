@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+htmlcov/
+.coverage
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+
+# Scanner & local dev storage artifacts
+.scan_artifacts/
+.local_storage/
+*.db
+*.webm
+
+# Node / Next.js
+node_modules/
+frontend/.next/
+frontend/out/
+*.tsbuildinfo
+
+# Logs & generated dumps
+*.log
+repomix-output.xml
+
+# OS & IDEs
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

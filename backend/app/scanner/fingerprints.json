@@ -1,0 +1,354 @@
+{
+  "version": "2026.12",
+  "description": "Mapping of popular Shopify third-party CDN domains to known apps, categories, and March 1, 2027 Script Tag migration guidance.",
+  "apps": [
+    {
+      "app_name": "Klaviyo",
+      "category": "Email & SMS Marketing",
+      "domains": ["static.klaviyo.com", "a.klaviyo.com", "static-tracking.klaviyo.com", "klaviyo.com"],
+      "migration_guidance": "Enable the Klaviyo App Embed Block in Shopify Theme Editor and disable legacy ScriptTag injection."
+    },
+    {
+      "app_name": "Judge.me Product Reviews",
+      "category": "Reviews & UGC",
+      "domains": ["cdn.judge.me", "cdnwidget.judge.me", "judge.me"],
+      "migration_guidance": "Activate Judge.me Core Snippet App Embed and review App Blocks in Online Store 2.0."
+    },
+    {
+      "app_name": "Yotpo Reviews & Loyalty",
+      "category": "Reviews & Loyalty",
+      "domains": ["staticw2.yotpo.com", "cdn-widgetsrepository.yotpo.com", "cdn-loyalty.yotpo.com", "yotpo.com"],
+      "migration_guidance": "Migrate to Yotpo Shopify Theme App Extensions and Customer Events Web Pixel."
+    },
+    {
+      "app_name": "Loox Photo Reviews",
+      "category": "Reviews & UGC",
+      "domains": ["loox.io", "cdn.loox.io"],
+      "migration_guidance": "Enable the Loox Core Script App Embed in Shopify Theme Customizer."
+    },
+    {
+      "app_name": "Okendo Reviews",
+      "category": "Reviews & UGC",
+      "domains": ["cdn-static.okendo.io", "d3hw6dc1ow8pp2.cloudfront.net", "okendo.io"],
+      "migration_guidance": "Switch to Okendo App Embed and Product Review App Blocks."
+    },
+    {
+      "app_name": "Stamped.io Reviews & Loyalty",
+      "category": "Reviews & Loyalty",
+      "domains": ["cdn1.stamped.io", "cdn-stamped-io.azureedge.net", "stamped.io"],
+      "migration_guidance": "Enable Stamped Theme App Extension and remove legacy ScriptTag snippets."
+    },
+    {
+      "app_name": "Privy Popups & Email",
+      "category": "Popups & Lead Capture",
+      "domains": ["widget.privy.com", "d1p82c42a3z91f.cloudfront.net", "privy.com"],
+      "migration_guidance": "Enable the Privy Website Code App Embed in Shopify Theme Settings."
+    },
+    {
+      "app_name": "Justuno",
+      "category": "Popups & CRO",
+      "domains": ["cdn.jst.ai", "cdn.justuno.com", "justuno.com"],
+      "migration_guidance": "Enable Justuno App Embed Block in Online Store 2.0."
+    },
+    {
+      "app_name": "OptiMonk",
+      "category": "Popups & CRO",
+      "domains": ["onsite.optimonk.com", "cdn-asset.optimonk.com", "optimonk.com"],
+      "migration_guidance": "Switch to OptiMonk Shopify App Embed."
+    },
+    {
+      "app_name": "Smile.io Loyalty & Rewards",
+      "category": "Loyalty & Referrals",
+      "domains": ["js.smile.io", "cdn.sweettooth.io", "smile.io"],
+      "migration_guidance": "Activate the Smile App Embed inside Online Store -> Themes -> App embeds."
+    },
+    {
+      "app_name": "LoyaltyLion",
+      "category": "Loyalty & Referrals",
+      "domains": ["sdk.loyaltylion.net", "static.loyaltylion.com", "loyaltylion.net"],
+      "migration_guidance": "Migrate LoyaltyLion storefront SDK to Theme App Extension."
+    },
+    {
+      "app_name": "Recharge Subscriptions",
+      "category": "Subscriptions",
+      "domains": ["static.rechargecdn.com", "cdn.rechargeapps.com", "rechargepayments.com"],
+      "migration_guidance": "Use Shopify Selling Plan APIs and Recharge Theme App Extension widget."
+    },
+    {
+      "app_name": "Skio Subscriptions",
+      "category": "Subscriptions",
+      "domains": ["cdn.skio.com", "skio.com"],
+      "migration_guidance": "Verify Skio Plan Picker is loaded via Theme App Extension."
+    },
+    {
+      "app_name": "Gorgias Helpdesk & Chat",
+      "category": "Customer Support",
+      "domains": ["config.gorgias.chat", "bundle.gorgias.chat", "gorgias.chat"],
+      "migration_guidance": "Enable Gorgias Chat App Embed and disable ScriptTag installation."
+    },
+    {
+      "app_name": "Tidio Live Chat",
+      "category": "Customer Support",
+      "domains": ["code.tidio.co", "widget-v4.tidiochat.com", "tidio.co"],
+      "migration_guidance": "Activate Tidio Chat Widget via Shopify App Embeds."
+    },
+    {
+      "app_name": "Zendesk Web Widget",
+      "category": "Customer Support",
+      "domains": ["static.zdassets.com", "ekr.zdassets.com", "zdassets.com"],
+      "migration_guidance": "Load Zendesk via Theme App Extension or clean theme liquid defer."
+    },
+    {
+      "app_name": "Intercom",
+      "category": "Customer Support",
+      "domains": ["widget.intercom.io", "js.intercomcdn.com"],
+      "migration_guidance": "Migrate Intercom messenger script to Theme App Extension."
+    },
+    {
+      "app_name": "Rebuy Personalization Engine",
+      "category": "Upsell & Cross-sell",
+      "domains": ["cdn.rebuyengine.com", "rebuyengine.com"],
+      "migration_guidance": "Activate the Rebuy App Embed and Smart Cart App Extension."
+    },
+    {
+      "app_name": "Bold Commerce",
+      "category": "Upsell & Subscriptions",
+      "domains": ["static.boldcommerce.com", "mc.boldapps.net", "ups.boldapps.net", "boldapps.net"],
+      "migration_guidance": "Upgrade to Bold V2 App Extensions / Checkout UI Extensions."
+    },
+    {
+      "app_name": "AfterSell Post Purchase Upsell",
+      "category": "Upsell & Cross-sell",
+      "domains": ["cdn.aftersell.app", "aftersell.app"],
+      "migration_guidance": "Use Shopify Post-Purchase & Checkout UI Extensions."
+    },
+    {
+      "app_name": "Zipify OneClickUpsell",
+      "category": "Upsell & Cross-sell",
+      "domains": ["cdn.zipify.com", "zipify.com"],
+      "migration_guidance": "Enable Zipify App Embed and Checkout UI Extensions."
+    },
+    {
+      "app_name": "Vitals All-in-One Marketing",
+      "category": "Marketing Suite",
+      "domains": ["cdn.vitals.co", "vitals.co"],
+      "migration_guidance": "Enable the Vitals App Embed in Theme Customizer."
+    },
+    {
+      "app_name": "Swym Wishlist Plus",
+      "category": "Wishlist & Engagement",
+      "domains": ["swymprod.azureedge.net", "cdn.swymrelay.com", "swymrelay.com"],
+      "migration_guidance": "Enable Swym Wishlist Plus App Embed Block."
+    },
+    {
+      "app_name": "Attentive SMS",
+      "category": "Email & SMS Marketing",
+      "domains": ["cdn.attn.tv", "attn.tv"],
+      "migration_guidance": "Migrate Attentive tag to Shopify App Embed and Customer Events Web Pixel."
+    },
+    {
+      "app_name": "Postscript SMS",
+      "category": "Email & SMS Marketing",
+      "domains": ["sdk.postscript.io", "postscript.io"],
+      "migration_guidance": "Enable Postscript App Embed and Web Pixel integration."
+    },
+    {
+      "app_name": "Omnisend",
+      "category": "Email & SMS Marketing",
+      "domains": ["omnisnippet1.com", "omnisend.com"],
+      "migration_guidance": "Activate Omnisend App Embed in Shopify Theme Settings."
+    },
+    {
+      "app_name": "SMSBump (Yotpo SMS)",
+      "category": "Email & SMS Marketing",
+      "domains": ["smsbump.com", "cdn.smsbump.com"],
+      "migration_guidance": "Migrate to Yotpo SMS App Embed and Web Pixel."
+    },
+    {
+      "app_name": "Hotjar",
+      "category": "Analytics & Heatmaps",
+      "domains": ["static.hotjar.com", "script.hotjar.com", "hotjar.com"],
+      "migration_guidance": "Migrate tracking to Shopify Customer Events Web Pixel or GTM."
+    },
+    {
+      "app_name": "Microsoft Clarity",
+      "category": "Analytics & Heatmaps",
+      "domains": ["www.clarity.ms", "clarity.ms"],
+      "migration_guidance": "Configure Clarity through Shopify Customer Events Web Pixel or App Embed."
+    },
+    {
+      "app_name": "Lucky Orange",
+      "category": "Analytics & Heatmaps",
+      "domains": ["tools.luckyorange.com", "d10lpsik1i8c69.cloudfront.net", "luckyorange.com"],
+      "migration_guidance": "Enable Lucky Orange App Embed Block."
+    },
+    {
+      "app_name": "Triple Whale",
+      "category": "Attribution & Analytics",
+      "domains": ["api.config-security.com", "cdn.triplewhale.com", "triplewhale.com"],
+      "migration_guidance": "Migrate Triple Pixel to Shopify Customer Events Web Pixel."
+    },
+    {
+      "app_name": "Elevar Conversion Tracking",
+      "category": "Attribution & Analytics",
+      "domains": ["shopify-gtm-suite.getelevar.com", "getelevar.com"],
+      "migration_guidance": "Upgrade to Elevar Shopify Web Pixel & Server-Side tracking."
+    },
+    {
+      "app_name": "Google Tag Manager",
+      "category": "Tag Management",
+      "domains": ["www.googletagmanager.com", "googletagmanager.com"],
+      "migration_guidance": "Move checkout/conversion tags to Shopify Custom Web Pixel before March 2027."
+    },
+    {
+      "app_name": "Google Analytics / Ads",
+      "category": "Analytics & Ads",
+      "domains": ["www.google-analytics.com", "googleadservices.com", "pagead2.googlesyndication.com"],
+      "migration_guidance": "Use Shopify Google & YouTube official channel Web Pixel."
+    },
+    {
+      "app_name": "Meta Pixel (Facebook)",
+      "category": "Advertising Pixel",
+      "domains": ["connect.facebook.net"],
+      "migration_guidance": "Use Shopify Facebook & Instagram official channel Web Pixel & CAPI."
+    },
+    {
+      "app_name": "TikTok Pixel",
+      "category": "Advertising Pixel",
+      "domains": ["analytics.tiktok.com"],
+      "migration_guidance": "Use Shopify TikTok official channel Web Pixel & Events API."
+    },
+    {
+      "app_name": "Pinterest Tag",
+      "category": "Advertising Pixel",
+      "domains": ["s.pinimg.com"],
+      "migration_guidance": "Use Shopify Pinterest official channel Web Pixel."
+    },
+    {
+      "app_name": "Snapchat Pixel",
+      "category": "Advertising Pixel",
+      "domains": ["sc-static.net"],
+      "migration_guidance": "Use Shopify Snapchat official channel Web Pixel."
+    },
+    {
+      "app_name": "Criteo OneTag",
+      "category": "Advertising Pixel",
+      "domains": ["dynamic.criteo.com", "static.criteo.net"],
+      "migration_guidance": "Migrate Criteo OneTag to Shopify Customer Events Web Pixel."
+    },
+    {
+      "app_name": "OneTrust Privacy / CMP",
+      "category": "Privacy & Consent",
+      "domains": ["cdn.cookielaw.org", "optanon.blob.core.windows.net"],
+      "migration_guidance": "Integrate OneTrust with Shopify Customer Privacy API and App Embed."
+    },
+    {
+      "app_name": "Pandectes GDPR Compliance",
+      "category": "Privacy & Consent",
+      "domains": ["s.pandect.es", "cdn.pandectes.io", "pandectes.io"],
+      "migration_guidance": "Enable Pandectes App Embed Block in Shopify Theme Customizer."
+    },
+    {
+      "app_name": "Cookiebot CMP",
+      "category": "Privacy & Consent",
+      "domains": ["consent.cookiebot.com", "consentcdn.cookiebot.com"],
+      "migration_guidance": "Use Cookiebot App Embed integrated with Shopify Customer Privacy API."
+    },
+    {
+      "app_name": "Klarna On-Site Messaging",
+      "category": "BNPL & Payments",
+      "domains": ["js.klarna.com", "x.klarnacdn.net"],
+      "migration_guidance": "Enable Klarna On-Site Messaging App Block."
+    },
+    {
+      "app_name": "Affirm Promotional Messaging",
+      "category": "BNPL & Payments",
+      "domains": ["cdn1.affirm.com", "cdn1-sandbox.affirm.com"],
+      "migration_guidance": "Enable Affirm Pay-over-time Messaging App Embed."
+    },
+    {
+      "app_name": "Afterpay / Clearpay",
+      "category": "BNPL & Payments",
+      "domains": ["js.afterpay.com", "static.afterpay.com"],
+      "migration_guidance": "Use Afterpay On-Site Messaging App Block."
+    },
+    {
+      "app_name": "Algolia Search & Discovery",
+      "category": "Search & Merchandising",
+      "domains": ["cdn.algolia.net", "cdn.jsdelivr.net/npm/algoliasearch"],
+      "migration_guidance": "Migrate Algolia InstantSearch to Shopify Theme App Extension."
+    },
+    {
+      "app_name": "Boost AI Search & Filter",
+      "category": "Search & Merchandising",
+      "domains": ["services.mybcapps.com", "cdn.boostcommerce.net", "boostcommerce.net"],
+      "migration_guidance": "Enable Boost AI Search App Embed in Online Store 2.0."
+    },
+    {
+      "app_name": "Searchspring",
+      "category": "Search & Merchandising",
+      "domains": ["snapui.searchspring.io", "cdn.searchspring.net"],
+      "migration_guidance": "Verify Searchspring integration uses Theme App Extensions."
+    },
+    {
+      "app_name": "Nosto Personalization",
+      "category": "Personalization",
+      "domains": ["connect.nosto.com", "nosto.com"],
+      "migration_guidance": "Enable Nosto App Embed and Customer Events Web Pixel."
+    },
+    {
+      "app_name": "PageFly Landing Page Builder",
+      "category": "Page Builder",
+      "domains": ["cdn.pagefly.io", "pagefly.io"],
+      "migration_guidance": "Verify PageFly scripts load via OS 2.0 sections rather than ScriptTags."
+    },
+    {
+      "app_name": "GemPages Builder",
+      "category": "Page Builder",
+      "domains": ["d1um8515vdn9kb.cloudfront.net", "cdn.gempages.net", "gempages.net"],
+      "migration_guidance": "Verify GemPages v7 OS 2.0 integration without ScriptTag injection."
+    },
+    {
+      "app_name": "Shogun Page Builder",
+      "category": "Page Builder",
+      "domains": ["lib.getshogun.com", "cdn.getshogun.com"],
+      "migration_guidance": "Ensure Shogun assets load natively via theme sections."
+    },
+    {
+      "app_name": "Weglot Translate",
+      "category": "Localization",
+      "domains": ["cdn.weglot.com", "weglot.com"],
+      "migration_guidance": "Enable Weglot App Embed in Theme Settings."
+    },
+    {
+      "app_name": "Langify / Transcy Localization",
+      "category": "Localization",
+      "domains": ["cdn.transcy.io", "transcy.io", "cdn.langify-app.com"],
+      "migration_guidance": "Switch to Shopify Markets / App Embed integration."
+    },
+    {
+      "app_name": "Hextom Announcement Bar",
+      "category": "Conversion Tools",
+      "domains": ["cdn.hextom.com", "hextom.com"],
+      "migration_guidance": "Enable Hextom App Embed Block and remove legacy ScriptTags."
+    },
+    {
+      "app_name": "Fomo Social Proof",
+      "category": "Social Proof",
+      "domains": ["load.fomo.com", "fomo.com"],
+      "migration_guidance": "Activate Fomo Theme App Extension."
+    },
+    {
+      "app_name": "AccessiBe Accessibility",
+      "category": "Accessibility",
+      "domains": ["acsbapp.com", "acsbap.com"],
+      "migration_guidance": "Load accessibility widget via App Embed instead of ScriptTag."
+    },
+    {
+      "app_name": "NoFraud / Signifyd Fraud Protection",
+      "category": "Fraud Protection",
+      "domains": ["services.nofraud.com", "cdn-scripts.signifyd.com"],
+      "migration_guidance": "Migrate device fingerprinting to Shopify Customer Events Web Pixel."
+    }
+  ]
+}

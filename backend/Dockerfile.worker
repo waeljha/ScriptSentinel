@@ -1,0 +1,51 @@
+FROM python:3.12-slim-bookworm
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    UV_SYSTEM_PYTHON=1 \
+    UV_COMPILE_BYTECODE=1 \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+
+WORKDIR /app
+
+# Install Chromium runtime dependencies including libatomic1 (required by V8/Chromium)
+# and video/font libraries required for headless WebM recording and accurate SSIM renders.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    libatomic1 \
+    libpq5 \
+    libnss3 \
+    libnspr4 \
+    libatk1.0-0 \
+    libatk-bridge2.0-0 \
+    libcups2 \
+    libdrm2 \
+    libdbus-1-3 \
+    libxkbcommon0 \
+    libxcomposite1 \
+    libxdamage1 \
+    libxfixes3 \
+    libxrandr2 \
+    libgbm1 \
+    libasound2 \
+    libpango-1.0-0 \
+    libcairo2 \
+    fonts-liberation \
+    fonts-noto-color-emoji \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir uv
+
+COPY pyproject.toml ./
+RUN uv pip install --system --no-cache -r pyproject.toml \
+    && playwright install --with-deps chromium
+
+COPY app ./app
+
+RUN useradd --create-home --shell /bin/bash sentinel \
+    && mkdir -p /app/.scan_artifacts /ms-playwright \
+    && chown -R sentinel:sentinel /app /ms-playwright
+
+USER sentinel
+
+CMD ["taskiq", "worker", "app.worker.broker:broker", "app.worker.tasks"]
