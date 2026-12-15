@@ -10,6 +10,7 @@ from app.scanner.ssrf_guard import (
     SSRFBlockedError,
     SSRFGuard,
     classify_third_party,
+    create_playwright_ssrf_route_handler,
     extract_shop_query_param,
     is_bot_challenge,
     is_checkout_url_whitelisted,
@@ -17,6 +18,7 @@ from app.scanner.ssrf_guard import (
     is_deprecated_script_tag_url,
     is_ip_blocked,
     is_native_shopify_domain,
+    verify_playwright_response_peer_ip,
 )
 
 
@@ -112,6 +114,119 @@ async def test_ssrf_safe_get_blocks_redirect_to_cloud_metadata() -> None:
 
 
 @pytest.mark.parametrize(
+    ("redirect_target", "expected_reason"),
+    [
+        ("https://127.0.0.1/admin", "blocked_ip"),
+        ("https://169.254.169.254/latest/meta-data/", "blocked_ip"),
+        ("https://[::1]/secret", "blocked_ip"),
+        ("https://[::ffff:127.0.0.1]/internal", "blocked_ip"),
+        ("http://shop.example.com/downgrade", "invalid_scheme"),
+        ("file:///etc/passwd", "invalid_scheme"),
+        ("https://rebind-internal.example/hook", "blocked_ip"),
+    ],
+)
+async def test_ssrf_safe_get_blocks_every_malicious_redirect_hop(
+    redirect_target: str,
+    expected_reason: str,
+) -> None:
+    async def resolver(hostname: str, port: int) -> list[str]:
+        if hostname in {"shop.example.com", "cdn.example.com"}:
+            return ["23.227.38.65"]
+        if hostname == "rebind-internal.example":
+            return ["127.0.0.1"]
+        return ["169.254.169.254"]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "shop.example.com":
+            return httpx.Response(302, headers={"Location": "https://cdn.example.com/hop2"})
+        if request.url.host == "cdn.example.com":
+            return httpx.Response(302, headers={"Location": redirect_target})
+        raise AssertionError(f"Should never connect to blocked redirect target {request.url}!")
+
+    guard = SSRFGuard(dns_resolver=resolver)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(SSRFBlockedError) as exc_info:
+            await guard.safe_get("https://shop.example.com/start", client=client)
+        assert exc_info.value.reason == expected_reason
+
+
+async def test_playwright_ssrf_route_handler_and_peer_ip_rebinding_guard() -> None:
+    async def resolver(hostname: str, port: int) -> list[str]:
+        if hostname == "rebind.attacker.example":
+            return ["169.254.169.254"]
+        return ["23.227.38.65"]
+
+    guard = SSRFGuard(dns_resolver=resolver)
+    blocked_events: list[tuple[str, str]] = []
+    handler = create_playwright_ssrf_route_handler(
+        guard,
+        on_blocked=lambda url, reason: blocked_events.append((url, reason)),
+    )
+
+    class FakeRequest:
+        def __init__(self, url: str) -> None:
+            self.url = url
+
+    class FakeRoute:
+        def __init__(self, url: str) -> None:
+            self.request = FakeRequest(url)
+            self.aborted_reason: str | None = None
+            self.fell_back: bool = False
+
+        async def abort(self, error_code: str = "failed") -> None:
+            self.aborted_reason = error_code
+
+        async def fallback(self) -> None:
+            self.fell_back = True
+
+    for unsafe_url in (
+        "http://shop.example.com/script.js",
+        "file:///etc/passwd",
+        "https://127.0.0.1:443/admin",
+        "https://169.254.169.254/latest/meta-data/",
+        "https://[::1]/local",
+        "https://rebind.attacker.example/payload.js",
+    ):
+        route = FakeRoute(unsafe_url)
+        await handler(route)
+        assert route.aborted_reason == "blockedbyclient", f"Did not abort {unsafe_url}"
+        assert not route.fell_back
+
+    safe_route = FakeRoute("https://shop.example.com/products.json")
+    await handler(safe_route)
+    assert safe_route.fell_back is True
+    assert safe_route.aborted_reason is None
+
+    blank_route = FakeRoute("about:blank")
+    await handler(blank_route)
+    assert blank_route.fell_back is True
+
+    class FakeResponse:
+        def __init__(self, url: str, ip: str) -> None:
+            self.url = url
+            self._ip = ip
+
+        async def server_addr(self) -> dict[str, object]:
+            return {"ipAddress": self._ip, "port": 443}
+
+    peer_blocked: list[tuple[str, str]] = []
+    assert (
+        await verify_playwright_response_peer_ip(
+            FakeResponse("https://ttl0.example.com/", "127.0.0.1"),
+            on_blocked=lambda u, r: peer_blocked.append((u, r)),
+        )
+        is False
+    )
+    assert len(peer_blocked) == 1
+    assert (
+        await verify_playwright_response_peer_ip(
+            FakeResponse("https://shop.example.com/", "23.227.38.65"),
+        )
+        is True
+    )
+
+
+@pytest.mark.parametrize(
     ("target_url", "store_domain", "expected"),
     [
         ("https://mybrand.com/checkouts/cn/abc123", "mybrand.com", True),
@@ -121,6 +236,7 @@ async def test_ssrf_safe_get_blocks_redirect_to_cloud_metadata() -> None:
         ("https://evil-tenant.vercel.app/checkouts/cn/xyz", "my-store.vercel.app", False),
         ("https://mybrand.myshopify.com/checkouts/cn/abc", "mybrand.com", True),
         ("https://checkout.shopify.com/123456/checkouts/xyz", "mybrand.com", True),
+        ("https://pay.shopify.com/pay/sessions/abc", "mybrand.com", True),
         ("https://shop.app/checkout/789", "mybrand.com", True),
         ("https://pay.shop.app/checkout/789", "mybrand.com", True),
         ("https://extensions.shopifycdn.com/cdn/shopifycloud/web-pixels/worker.js", "mybrand.com", True),
@@ -200,10 +316,9 @@ def test_native_shopify_domains_excluded_from_script_tags_and_third_party() -> N
         "https://checkout.pci.shopifyinc.com/build.js?shop=kalos-france.myshopify.com",
         "https://monorail-edge.shopifysvc.com",
     ):
-        if "shopifysvc" not in native_url:
-            assert is_native_shopify_domain(native_url) is True
-            assert classify_third_party(native_url, "kalos-france.com") is False
-            assert is_deprecated_script_tag_url(native_url, "kalos-france.com") == (False, None)
+        assert is_native_shopify_domain(native_url) is True
+        assert classify_third_party(native_url, "kalos-france.com") is False
+        assert is_deprecated_script_tag_url(native_url, "kalos-france.com") == (False, None)
 
     is_dep, shop = is_deprecated_script_tag_url(
         "https://widget.trustpilot.com/bootstrap/v5/tp.js?shop=kalos-france.myshopify.com",

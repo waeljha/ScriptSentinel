@@ -53,6 +53,7 @@ BLOCKED_HOSTNAMES: frozenset[str] = frozenset(
 SHOPIFY_OFFICIAL_CHECKOUT_EXACT: frozenset[str] = frozenset(
     {
         "checkout.shopify.com",
+        "pay.shopify.com",
         "shop.app",
         "shopify.com",
         "shopifycdn.com",
@@ -87,9 +88,11 @@ SHOPIFY_NATIVE_PAYMENT_SUFFIXES: tuple[str, ...] = (
 SHOPIFY_NATIVE_INFRA_EXACT: frozenset[str] = frozenset(
     {
         "cdn.shopify.com",
+        "pay.shopify.com",
         "shopify.com",
         "shopifycdn.com",
         "shopifyinc.com",
+        "shopifysvc.com",
         "myshopify.com",
         "shop.app",
     }
@@ -99,6 +102,7 @@ SHOPIFY_NATIVE_INFRA_SUFFIXES: tuple[str, ...] = (
     ".shopify.com",
     ".shopifycdn.com",
     ".shopifyinc.com",
+    ".shopifysvc.com",
     ".myshopify.com",
     ".shop.app",
 )
@@ -402,6 +406,19 @@ class SSRFGuard:
                     headers=headers,
                     follow_redirects=False,
                 )
+                stream = response.extensions.get("network_stream")
+                if stream is not None and hasattr(stream, "get_extra_info"):
+                    peername = stream.get_extra_info("peername")
+                    if isinstance(peername, tuple) and peername:
+                        peer_ip = str(peername[0]).split("%", 1)[0]
+                        peer_blocked, peer_reason = is_ip_blocked(peer_ip)
+                        if peer_blocked:
+                            await response.aclose()
+                            raise SSRFBlockedError(
+                                f"Connected peer IP blocked (DNS rebinding protection): {peer_reason}",
+                                url=validated.normalized_url,
+                                reason="blocked_ip",
+                            )
                 if response.is_redirect and "location" in response.headers:
                     if hop == max_redirects:
                         raise SSRFBlockedError(
@@ -665,3 +682,76 @@ def is_cloudflare_bot_challenge(
         body_snippet=body_snippet,
         strict_http_block=False,
     )
+
+
+SAFE_BROWSER_PSEUDO_PREFIXES: tuple[str, ...] = ("about:blank", "data:", "blob:")
+
+
+def create_playwright_ssrf_route_handler(
+    ssrf_guard: SSRFGuard,
+    *,
+    on_blocked: Callable[[str, str], None] | None = None,
+) -> Callable[[Any], Awaitable[None]]:
+    """Build a `page.route('**/*', ...)` / `context.route('**/*', ...)` anti-SSRF interceptor.
+
+    Blocks non-HTTPS schemes (`http://`, `file://`, `ftp://`, `ws://`) and any hostname or
+    redirect hop resolving to a private, loopback, link-local, metadata, or reserved IP.
+    """
+
+    async def _handle_route(route: Any) -> None:
+        req_url = str(route.request.url or "")
+        if req_url.startswith(SAFE_BROWSER_PSEUDO_PREFIXES):
+            await route.fallback()
+            return
+
+        try:
+            await ssrf_guard.validate_url(req_url)
+        except SSRFBlockedError as exc:
+            if on_blocked is not None:
+                on_blocked(req_url, exc.reason)
+            await route.abort("blockedbyclient")
+            return
+
+        await route.fallback()
+
+    return _handle_route
+
+
+async def verify_playwright_response_peer_ip(
+    response: Any,
+    *,
+    on_blocked: Callable[[str, str], None] | None = None,
+) -> bool:
+    """Inspect Chromium's actual connected peer IP (`response.server_addr()`) against DNS rebinding.
+
+    Returns `True` if the connected peer IP is public (or unavailable for cached/data responses),
+    or `False` if Chromium connected to a private/loopback/metadata IP after DNS resolution.
+    """
+    resp_url = str(getattr(response, "url", "") or "")
+    if not resp_url or resp_url.startswith(SAFE_BROWSER_PSEUDO_PREFIXES):
+        return True
+
+    server_addr_fn = getattr(response, "server_addr", None)
+    if not callable(server_addr_fn):
+        return True
+
+    try:
+        addr_info = await server_addr_fn()
+    except Exception:  # noqa: BLE001 — closed page or synthetic response without socket info
+        return True
+
+    if not isinstance(addr_info, dict):
+        return True
+
+    raw_ip = str(addr_info.get("ipAddress") or "").strip()
+    if not raw_ip:
+        return True
+
+    # Chromium sometimes wraps IPv6 literals in brackets like "[::1]"
+    clean_ip = raw_ip.strip("[]").split("%", 1)[0]
+    blocked, reason = is_ip_blocked(clean_ip)
+    if blocked:
+        if on_blocked is not None:
+            on_blocked(resp_url, reason or "blocked_peer_ip")
+        return False
+    return True

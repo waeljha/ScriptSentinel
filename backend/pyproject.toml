@@ -24,6 +24,7 @@ dependencies = [
     "resend>=2.6.0",
     "stripe>=11.5.0",
     "structlog>=25.1.0",
+    "sentry-sdk>=3.1.0",
 ]
 
 [dependency-groups]
@@ -32,6 +33,7 @@ dev = [
     "pytest-asyncio>=0.25.3",
     "ruff>=0.9.0",
     "aiosqlite>=0.20.0",
+    "mypy>=2.4.1",
 ]
 
 [tool.pytest.ini_options]
@@ -44,3 +46,26 @@ addopts = "-ra --strict-markers"
 [tool.ruff]
 target-version = "py312"
 line-length = 100
+
+[tool.mypy]
+python_version = "3.12"
+warn_unused_configs = true
+disallow_untyped_defs = true
+check_untyped_defs = true
+no_implicit_optional = true
+strict_equality = true
+
+[[tool.mypy.overrides]]
+module = [
+    "boto3.*",
+    "botocore.*",
+    "litellm.*",
+    "PIL.*",
+    "resend.*",
+    "sentry_sdk.*",
+    "skimage.*",
+    "stripe.*",
+    "taskiq.*",
+    "taskiq_redis.*",
+]
+ignore_missing_imports = true
