@@ -46,8 +46,8 @@ def sign_local_artifact_key(
 ) -> str:
     """Compute an HMAC-SHA256 signature binding an object key to a short-lived UNIX expiry."""
     clean_key = key.lstrip("/")
-    payload = f"{clean_key}:{expires_at_ts}".encode("utf-8")
-    return hmac.new(secret_key.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+    payload = f"{clean_key}:{expires_at_ts}".encode()
+    return hmac.new(secret_key.encode(), payload, hashlib.sha256).hexdigest()
 
 
 def verify_local_artifact_signature(

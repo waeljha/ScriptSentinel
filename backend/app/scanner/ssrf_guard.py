@@ -236,7 +236,7 @@ async def default_dns_resolver(hostname: str, port: int) -> list[str]:
     ips: list[str] = []
     for info in infos:
         sockaddr = info[4]
-        ip = sockaddr[0]
+        ip = str(sockaddr[0])
         # Strip IPv6 scope IDs (e.g., fe80::1%eth0)
         if "%" in ip:
             ip = ip.split("%", 1)[0]

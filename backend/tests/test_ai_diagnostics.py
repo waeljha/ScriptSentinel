@@ -169,3 +169,37 @@ async def test_litellm_malformed_output_falls_back_deterministically() -> None:
     assert report.used_fallback is True
     assert report.provider == "deterministic_fallback"
     assert "evil-pay.top" in report.executive_summary
+
+
+async def test_unconfirmed_passive_warning_uses_deterministic_engine_with_zero_llm_calls() -> None:
+    passive_audit = StoreAuditResult(
+        store_url="https://passive-shop.com/",
+        store_domain="passive-shop.com",
+        status=ScanStatus.INCIDENT_DETECTED,
+        consensus_confirmed=False,
+        duplicate_jquery_detected=True,
+        incidents=[
+            DetectedIncident(
+                incident_type=IncidentType.DUPLICATE_JQUERY,
+                severity=IncidentSeverity.MEDIUM,
+                title="Duplicate jQuery Library Loads Detected",
+                description="Multiple jQuery bundles loaded.",
+                viewport=ViewportProfile.MOBILE,
+                evidence={"jquery_versions": ["3.6.0", "1.12.4"]},
+            )
+        ],
+    )
+    service = AIDiagnosticsService(
+        settings=Settings(ai_model="openai/gpt-4o-mini", openai_api_key="sk-test-valid")
+    )
+    with patch(
+        "app.services.ai_diagnostics.litellm.acompletion",
+        new_callable=AsyncMock,
+    ) as mock_ai:
+        report = await service.diagnose(passive_audit)
+
+    mock_ai.assert_not_called()
+    assert report is not None
+    assert report.invoked_ai is False
+    assert report.used_fallback is True
+    assert report.provider == "deterministic_fallback"

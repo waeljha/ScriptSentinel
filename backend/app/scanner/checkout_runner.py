@@ -29,21 +29,17 @@ from typing import Any, Protocol
 from urllib.parse import parse_qs, urljoin, urlparse
 
 import structlog
-from playwright.async_api import (
-    BrowserContext,
-    CDPSession,
-    Page,
-    Response,
-)
 from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import Page, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import CheckoutFlow
+from app.scanner.cdp_collector import CDPExceptionTracker
+from app.scanner.modal_dismiss import dismiss_modals
 from app.scanner.models import (
     CheckoutFlowRecipe,
     FunnelStepName,
-    JSErrorRecord,
     ScanStatus,
     ViewportProfile,
 )
@@ -60,32 +56,6 @@ logger = structlog.get_logger(__name__)
 # ---------------------------------------------------------------------------
 # Selectors & Regular Expressions
 # ---------------------------------------------------------------------------
-KNOWN_MODAL_DISMISS_SELECTORS: tuple[str, ...] = (
-    "#onetrust-accept-btn-handler",
-    "#didomi-notice-agree-button",
-    "#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll",
-    ".shopify-pc__banner__btn-accept",
-    "#shopify-pc__banner__btn-accept",
-    ".needsclick.klaviyo-close-form",
-    "button.klaviyo-close-form",
-    "[data-privy-close]",
-    "[data-testid='close-button']",
-    "[aria-label='Close dialog' i]",
-    "[aria-label='Close modal' i]",
-    "[aria-label='Close popup' i]",
-)
-
-MODAL_DISMISS_TEXT_RE = re.compile(
-    r"(accept|agree|accepter|tout accepter|autoriser|close|fermer|no thanks|non merci|dismiss)",
-    re.IGNORECASE,
-)
-
-PURCHASE_OR_CART_GUARD_RE = re.compile(
-    r"(add to (cart|bag|basket)|ajouter au panier|checkout|check out|commander|paiement|"
-    r"procéder|buy now|acheter|panier|minibag|cart[-_]?drawer|side[-_]?cart)",
-    re.IGNORECASE,
-)
-
 ATC_ARIA_NAME_RE = re.compile(
     r"add to (cart|bag|basket)|ajouter au panier|commander",
     re.IGNORECASE,
@@ -302,93 +272,6 @@ class CheckoutNavigationOutcome:
     attempts_log: list[str] = field(default_factory=list)
     verification: CheckoutDomVerification | None = None
     error: str | None = None
-
-
-@dataclass(slots=True)
-class CDPExceptionTracker:
-    """Tracks runtime JS exceptions emitted over CDP `Runtime.exceptionThrown`."""
-
-    session: CDPSession | None = None
-    exceptions_by_step: dict[FunnelStepName, list[str]] = field(default_factory=dict)
-
-    def record(self, step: FunnelStepName, message: str) -> None:
-        cleaned = (message or "").strip()
-        if not cleaned:
-            return
-        bucket = self.exceptions_by_step.setdefault(step, [])
-        if cleaned not in bucket:
-            bucket.append(cleaned)
-
-    def get_step_exceptions(self, step: FunnelStepName) -> list[str]:
-        return list(self.exceptions_by_step.get(step, []))
-
-    async def detach_safely(self) -> None:
-        if self.session is not None:
-            try:
-                await self.session.detach()
-            except PlaywrightError:
-                pass
-            finally:
-                self.session = None
-
-
-# ---------------------------------------------------------------------------
-# CDP Session Wiring
-# ---------------------------------------------------------------------------
-async def attach_cdp_exception_listener(
-    context: BrowserContext,
-    page: Page,
-    *,
-    get_current_step: Callable[[], FunnelStepName],
-    viewport: ViewportProfile,
-    js_errors: list[JSErrorRecord],
-) -> CDPExceptionTracker:
-    """Attach a Chromium CDP `Runtime.exceptionThrown` listener deduplicated against `pageerror`."""
-    tracker = CDPExceptionTracker()
-    try:
-        cdp = await context.new_cdp_session(page)
-        await cdp.send("Runtime.enable")
-        tracker.session = cdp
-
-        def _on_exception_thrown(params: dict[str, Any]) -> None:
-            details = params.get("exceptionDetails")
-            if not isinstance(details, dict):
-                return
-            exc_obj = details.get("exception")
-            description = ""
-            if isinstance(exc_obj, dict):
-                description = str(exc_obj.get("description") or exc_obj.get("value") or "").strip()
-            text = str(details.get("text") or "").strip()
-            msg = description or text
-            if not msg:
-                return
-
-            step = get_current_step()
-            tracker.record(step, msg)
-
-            # Deduplicate against Playwright `pageerror` on the same step
-            already_recorded = any(
-                existing.step == step
-                and (msg in existing.message or existing.message in msg)
-                for existing in js_errors
-            )
-            if not already_recorded:
-                js_errors.append(
-                    JSErrorRecord(
-                        message=msg,
-                        name=str(exc_obj.get("className")) if isinstance(exc_obj, dict) and exc_obj.get("className") else "RuntimeException",
-                        stack=description or None,
-                        source="cdp:Runtime.exceptionThrown",
-                        step=step,
-                        viewport=viewport,
-                    )
-                )
-
-        cdp.on("Runtime.exceptionThrown", _on_exception_thrown)
-    except PlaywrightError as exc:
-        logger.debug("cdp_session_attach_skipped", error=str(exc))
-
-    return tracker
 
 
 # ---------------------------------------------------------------------------
@@ -623,97 +506,6 @@ async def resolve_available_variant_on_product_page(
         return resolved_handle or handle, resolved_vid
     except PlaywrightError:
         return handle, None
-
-
-# ---------------------------------------------------------------------------
-# 2. Resilient Non-Blocking Modal Dismissal (`dismiss_modals`)
-# ---------------------------------------------------------------------------
-async def dismiss_modals(page: Page, *, send_escape: bool = True) -> list[str]:
-    """Non-blocking cleanup of cookie banners, geo popups, and marketing modals.
-
-    - Presses `Escape` (when `send_escape=True`).
-    - Clicks visible buttons matching `/accept|agree|accepter|tout accepter|autoriser|close|fermer|no thanks|non merci|dismiss/i`
-      while strictly ignoring purchase, add-to-cart, checkout, and cart-drawer close controls.
-    """
-    dismissed: list[str] = []
-
-    if send_escape:
-        try:
-            await page.keyboard.press("Escape")
-            await page.wait_for_timeout(120)
-        except PlaywrightError:
-            pass
-
-    # Pass 1: Fast deterministic selectors for common CMPs & Shopify popups
-    for selector in KNOWN_MODAL_DISMISS_SELECTORS:
-        try:
-            loc = page.locator(selector).first
-            if await loc.count() > 0 and await loc.is_visible():
-                await loc.click(timeout=1_000)
-                dismissed.append(selector)
-                await page.wait_for_timeout(120)
-        except PlaywrightError:
-            continue
-
-    # Pass 2: Semantic ARIA / visible button text matching with strict anti-purchase/cart-drawer guard
-    try:
-        clicked_labels: list[str] = await page.evaluate(
-            """() => {
-                const allowRe = /(accept|agree|accepter|tout accepter|autoriser|close|fermer|no thanks|non merci|dismiss)/i;
-                const blockRe = /(add to (cart|bag|basket)|ajouter au panier|checkout|check out|commander|paiement|procéder|buy now|acheter|panier|minibag|cart[-_]?drawer|side[-_]?cart|wishlist|liste de souhaits|size|taille)/i;
-                const clicked = [];
-
-                const candidates = Array.from(
-                    document.querySelectorAll('button, [role="button"], input[type="button"]')
-                );
-
-                for (const el of candidates) {
-                    const rect = el.getBoundingClientRect();
-                    if (rect.width <= 0 || rect.height <= 0) continue;
-                    const style = window.getComputedStyle(el);
-                    if (style.visibility === 'hidden' || style.display === 'none') continue;
-
-                    const text = (el.innerText || el.value || '').trim();
-                    const aria = (el.getAttribute('aria-label') || '').trim();
-                    const title = (el.getAttribute('title') || '').trim();
-                    const testid = (el.getAttribute('data-testid') || '').trim();
-                    const combined = `${text} ${aria} ${title}`.trim();
-
-                    if (!combined || combined.length > 90) continue;
-                    if (!allowRe.test(combined)) continue;
-                    if (blockRe.test(`${combined} ${testid} ${el.id || ''} ${el.className || ''}`)) continue;
-
-                    // Never click close buttons inside a cart/minibag drawer or product form
-                    if (el.closest('form[action*="/cart"], [id*="cart" i], [class*="cart-drawer" i], [class*="minicart" i], [data-testid*="miniBag" i], [data-testid*="cart" i]')) {
-                        continue;
-                    }
-
-                    // Only click if inside a dialog/banner/modal/overlay OR explicit cookie/close button
-                    const inOverlay = !!el.closest(
-                        '[role="dialog"], [aria-modal="true"], [id*="cookie" i], [class*="cookie" i], ' +
-                        '[id*="consent" i], [class*="consent" i], [id*="onetrust" i], [id*="modal" i], ' +
-                        '[class*="modal" i], [id*="popup" i], [class*="popup" i], [class*="banner" i], ' +
-                        '[id*="klaviyo" i], [class*="klaviyo" i]'
-                    );
-                    if (!inOverlay && !/(tout accepter|accept all|allow all|autoriser tous|no thanks|non merci)/i.test(combined)) {
-                        continue;
-                    }
-
-                    try {
-                        el.click();
-                        clicked.push(combined.slice(0, 50));
-                    } catch (_) {}
-                }
-                return clicked;
-            }"""
-        )
-        if clicked_labels:
-            dismissed.extend(clicked_labels)
-            await page.wait_for_timeout(150)
-    except PlaywrightError:
-        pass
-
-    return dismissed
 
 
 # ---------------------------------------------------------------------------
@@ -1113,6 +905,7 @@ def is_legitimate_checkout_destination(final_url: str, store_domain: str) -> tup
 
     is_core_checkout_host = (
         host == "checkout.shopify.com"
+        or host == "pay.shopify.com"
         or host == "shop.app"
         or host.endswith(".shop.app")
         or host == "checkout.stripe.com"

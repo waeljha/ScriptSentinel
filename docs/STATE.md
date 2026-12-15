@@ -1,4 +1,4 @@
 ## Dernier checkpoint
-- Dernière étape terminée : Phase 1.2 — Migration Alembic `0003`, `wait=True` ignoré en public, rate-limit/dédup 15m/Turnstile, TTL 7j (`410`) et URLs signées 15m + anti-IDOR (15 tests API/DB/Storage verts).
-- Fichier en cours : `backend/app/scanner/browser_pool.py` & découpage modulaire scanner.
-- Prochaine action : Phase 1.3 — Extraire `browser_pool.py`, `modal_dismiss.py`, `cdp_collector.py`, `consensus.py` (< 350 lignes/fichier) + sémaphore RAM.
+- Dernière étape terminée : Phase 1 complète — Anti-SSRF + Playwright peer-IP, audit public async/rate-limit/dédup 15m/Turnstile/TTL 7j, URLs signées 15m, scanner modulaire + sémaphore RAM, lock Redis `SET NX EX`, garde-fou LLM (127 tests verts, ruff 0, mypy 0).
+- Fichier en cours : Aucun (Phase 1 clôturée et commitée).
+- Prochaine action : Attente du GO utilisateur pour démarrer la Phase 2 (`backend/app/scanner/ai_readiness.py` + progression temps réel + alignement pricing).

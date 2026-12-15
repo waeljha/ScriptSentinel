@@ -7,6 +7,7 @@ import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import sentry_sdk
 import structlog
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -32,9 +33,22 @@ if sys.platform == "win32":
 logger = structlog.get_logger(__name__)
 
 
+def init_sentry_if_configured(cfg: Settings) -> None:
+    """Initialize Sentry error telemetry only when `SENTRY_DSN` is explicitly provided."""
+    dsn = (cfg.sentry_dsn or "").strip()
+    if not dsn:
+        return
+    sentry_sdk.init(
+        dsn=dsn,
+        environment=cfg.environment,
+        traces_sample_rate=0.1,
+    )
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Build and configure the ScriptSentinel FastAPI application."""
     cfg = settings or get_settings()
+    init_sentry_if_configured(cfg)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -46,6 +60,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         application.state.browser_manager = BrowserManager(
             headless=cfg.playwright_headless,
             recycle_after_runs=cfg.browser_recycle_after_runs,
+            max_concurrent_contexts=cfg.max_concurrent_browser_contexts,
         )
         if cfg.taskiq_enabled and not taskiq_broker.is_worker_process:
             await taskiq_broker.startup()

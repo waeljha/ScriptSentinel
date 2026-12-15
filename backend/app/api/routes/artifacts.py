@@ -172,17 +172,20 @@ async def get_public_artifact(
         )
 
     full_key = f"public/{artifact_path.lstrip('/')}"
-    if sig is not None or exp_ts is not None:
-        if sig is None or exp_ts is None or not verify_local_artifact_signature(
+    if (sig is not None or exp_ts is not None) and (
+        sig is None
+        or exp_ts is None
+        or not verify_local_artifact_signature(
             full_key,
             secret_key=settings.secret_key,
             expires_at_ts=exp_ts,
             signature=sig,
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Invalid or expired signed artifact URL.",
-            )
+        )
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid or expired signed artifact URL.",
+        )
 
     public_token = _extract_audit_token_from_public_path(artifact_path)
     if public_token is not None:

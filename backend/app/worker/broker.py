@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 
+import sentry_sdk
 import structlog
 from taskiq import AsyncBroker, InMemoryBroker, SimpleRetryMiddleware, TaskiqEvents, TaskiqState
 from taskiq_redis import RedisAsyncResultBackend, RedisStreamBroker
@@ -51,7 +52,7 @@ def build_broker(settings: Settings | None = None) -> AsyncBroker:
         url=cfg.redis_url,
         queue_name="scriptsentinel:tasks",
         consumer_group_name="scriptsentinel-workers",
-        unacknowledged_lock_timeout=60.0,
+        unacknowledged_lock_timeout=180.0,
         protocol=2,
     )
     return stream_broker.with_result_backend(result_backend).with_middlewares(
@@ -80,6 +81,7 @@ def ensure_worker_resources(state: TaskiqState, settings: Settings | None = None
         browser_manager = BrowserManager(
             headless=cfg.playwright_headless,
             recycle_after_runs=cfg.browser_recycle_after_runs,
+            max_concurrent_contexts=cfg.max_concurrent_browser_contexts,
         )
         state.browser_manager = browser_manager
 
@@ -106,6 +108,12 @@ def ensure_worker_resources(state: TaskiqState, settings: Settings | None = None
 @broker.on_event(TaskiqEvents.WORKER_STARTUP)
 async def _on_worker_startup(state: TaskiqState) -> None:
     cfg = get_settings()
+    if cfg.sentry_dsn and cfg.sentry_dsn.strip():
+        sentry_sdk.init(
+            dsn=cfg.sentry_dsn.strip(),
+            environment=cfg.environment,
+            traces_sample_rate=0.1,
+        )
     ensure_worker_resources(state, cfg)
     logger.info(
         "scriptsentinel_worker_started",

@@ -100,6 +100,7 @@ def get_store_auditor(
         browser_manager = BrowserManager(
             headless=settings.playwright_headless,
             recycle_after_runs=settings.browser_recycle_after_runs,
+            max_concurrent_contexts=settings.max_concurrent_browser_contexts,
         )
         request.app.state.browser_manager = browser_manager
     return StoreAuditor(

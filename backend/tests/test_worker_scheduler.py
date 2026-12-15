@@ -22,7 +22,12 @@ from app.services.storage import S3StorageClient
 from app.services.visual_diff import VisualComparator
 from app.worker.broker import build_broker
 from app.worker.scheduler import scheduler
-from app.worker.tasks import enqueue_due_stores, execute_audit_run_task, execute_run_by_id
+from app.worker.tasks import (
+    StoreExecutionLock,
+    enqueue_due_stores,
+    execute_audit_run_task,
+    execute_run_by_id,
+)
 from tests.test_storage import FakeBotoS3Client
 
 
@@ -318,3 +323,37 @@ async def test_worker_executes_scheduled_run_with_consensus_and_idempotency(
     assert len(stub_auditor.calls) == 1
 
     await engine.dispose()
+
+
+async def test_store_execution_lock_prevents_concurrent_runs_via_redis_set_nx() -> None:
+    class FakeRedisLockBackend:
+        def __init__(self) -> None:
+            self.kv: dict[str, str] = {}
+
+        async def set(
+            self, key: str, value: str, *, nx: bool = False, ex: int | None = None
+        ) -> bool:
+            assert ex is not None and ex > 0
+            if nx and key in self.kv:
+                return False
+            self.kv[key] = value
+            return True
+
+        async def eval(self, _script: str, _numkeys: int, key: str, token: str) -> int:
+            if self.kv.get(key) == token:
+                del self.kv[key]
+                return 1
+            return 0
+
+    fake_redis = FakeRedisLockBackend()
+    lock = StoreExecutionLock(redis_client=fake_redis)
+    store_id = uuid.uuid4()
+
+    async with lock.hold(store_id, ttl_seconds=120) as first_acquired:
+        assert first_acquired is True
+        async with lock.hold(store_id, ttl_seconds=120) as second_acquired:
+            assert second_acquired is False
+
+    # After exiting the `finally` block, lock is released cleanly and can be acquired again
+    async with lock.hold(store_id, ttl_seconds=120) as third_acquired:
+        assert third_acquired is True

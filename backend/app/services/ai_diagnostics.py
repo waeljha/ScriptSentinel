@@ -103,6 +103,47 @@ def should_invoke_diagnostics(
     return has_incidents or has_mutations or has_visual_anomaly
 
 
+def should_invoke_live_llm(
+    audit: StoreAuditResult,
+    combined_incidents: list[DetectedIncident],
+    *,
+    security_diff: SecurityDiffResult | None = None,
+    visual_diffs: dict[str, VisualDiffResult] | None = None,
+) -> bool:
+    """Gate restricting external paid LLM calls to confirmed, critical, or SHA-256/SSIM anomalies.
+
+    Unconfirmed passive warnings (e.g. legacy `?shop=` Script Tag inventory or duplicate jQuery
+    on a healthy public scan) use the instant zero-cost deterministic Shopify engine instead.
+    """
+    if audit.status in {
+        ScanStatus.HEALTHY,
+        ScanStatus.PASSWORD_PROTECTED,
+        ScanStatus.BOT_CHALLENGE,
+    } and not (
+        (security_diff and security_diff.mutations)
+        or (visual_diffs and any(v.is_anomaly for v in visual_diffs.values()))
+    ):
+        return False
+
+    if audit.consensus_confirmed:
+        return True
+    if security_diff and security_diff.mutations:
+        return True
+    if visual_diffs and any(v.is_anomaly for v in visual_diffs.values()):
+        return True
+
+    critical_types = {
+        IncidentType.CHECKOUT_HIJACKING,
+        IncidentType.CHECKOUT_FLOW_FAILURE,
+        IncidentType.SCRIPT_HASH_MUTATION,
+        IncidentType.VISUAL_REGRESSION,
+    }
+    return any(
+        inc.severity == IncidentSeverity.CRITICAL or inc.incident_type in critical_types
+        for inc in combined_incidents
+    )
+
+
 def _extract_json_block(raw_text: str) -> str:
     """Strip optional markdown code fences around a JSON object."""
     text = raw_text.strip()
@@ -586,6 +627,23 @@ class AIDiagnosticsService:
                 key = (inc.incident_type, inc.evidence.get("canonical_url"))
                 if key not in existing_keys:
                     combined_incidents.append(inc)
+
+        if not should_invoke_live_llm(
+            audit,
+            combined_incidents,
+            security_diff=security_diff,
+            visual_diffs=visual_diffs,
+        ):
+            logger.info(
+                "ai_diagnostics_deterministic_only_non_critical",
+                store_domain=audit.store_domain,
+            )
+            return build_deterministic_diagnostic(
+                audit,
+                combined_incidents,
+                security_diff=security_diff,
+                visual_diffs=visual_diffs,
+            )
 
         api_key = self._resolve_api_key()
         if not api_key:

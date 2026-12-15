@@ -491,3 +491,40 @@ async def test_browser_manager_recycles_process_at_threshold() -> None:
         assert manager.runs_since_launch == 1
     finally:
         await manager.close()
+
+
+async def test_browser_pool_semaphore_caps_concurrent_contexts() -> None:
+    import asyncio
+
+    from app.scanner.browser_pool import DESKTOP_USER_AGENT, BrowserManager, ViewportSpec
+    from app.scanner.checkout_runner import is_legitimate_checkout_destination
+
+    # Verify pay.shopify.com is recognized as a legitimate core Shopify checkout destination
+    whitelisted, legit, _ = is_legitimate_checkout_destination(
+        "https://pay.shopify.com/sessions/sh-pay-123",
+        "demo-boutique.example.com",
+    )
+    assert whitelisted is True
+    assert legit is True
+
+    manager = BrowserManager(headless=True, recycle_after_runs=50, max_concurrent_contexts=2)
+    try:
+        spec = ViewportSpec(
+            profile=ViewportProfile.DESKTOP,
+            width=1280,
+            height=800,
+            is_mobile=False,
+            has_touch=False,
+            user_agent=DESKTOP_USER_AGENT,
+        )
+
+        async def _worker() -> None:
+            async with manager.managed_context(viewport=spec):
+                await asyncio.sleep(0.08)
+
+        await asyncio.gather(_worker(), _worker(), _worker(), _worker())
+        assert manager.peak_active_contexts <= 2
+        assert manager.active_contexts == 0
+        assert manager.total_runs == 4
+    finally:
+        await manager.close()

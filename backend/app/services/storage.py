@@ -149,15 +149,16 @@ class S3StorageClient:
             await asyncio.to_thread(self._local_root.mkdir, parents=True, exist_ok=True)
             return
 
-        assert self._client is not None
+        client = self._client
+        assert client is not None
 
         def _ensure() -> None:
             try:
-                self._client.head_bucket(Bucket=self._bucket)
+                client.head_bucket(Bucket=self._bucket)
             except ClientError as exc:
                 if not _is_not_found_error(exc):
                     raise StorageError(f"Failed checking bucket '{self._bucket}': {exc}") from exc
-                self._client.create_bucket(Bucket=self._bucket)
+                client.create_bucket(Bucket=self._bucket)
             except BotoCoreError as exc:
                 raise StorageError(f"S3 error checking bucket '{self._bucket}': {exc}") from exc
 
@@ -197,11 +198,12 @@ class S3StorageClient:
                 etag=local_etag,
             )
 
-        assert self._client is not None
+        client = self._client
+        assert client is not None
 
         def _put() -> dict[str, Any]:
             try:
-                return self._client.put_object(
+                return client.put_object(
                     Bucket=self._bucket,
                     Key=clean_key,
                     Body=data,
@@ -266,11 +268,12 @@ class S3StorageClient:
 
             return await asyncio.to_thread(_read_local)
 
-        assert self._client is not None
+        client = self._client
+        assert client is not None
 
         def _get() -> bytes | None:
             try:
-                resp = self._client.get_object(Bucket=self._bucket, Key=clean_key)
+                resp = client.get_object(Bucket=self._bucket, Key=clean_key)
                 body = resp["Body"]
                 try:
                     return bytes(body.read())
@@ -304,11 +307,12 @@ class S3StorageClient:
 
             return await asyncio.to_thread(_delete_local)
 
-        assert self._client is not None
+        client = self._client
+        assert client is not None
 
         def _delete() -> bool:
             try:
-                self._client.delete_object(Bucket=self._bucket, Key=clean_key)
+                client.delete_object(Bucket=self._bucket, Key=clean_key)
                 return True
             except ClientError as exc:
                 if _is_not_found_error(exc):
@@ -327,11 +331,12 @@ class S3StorageClient:
             target = self._resolve_local_path(clean_key)
             return await asyncio.to_thread(target.is_file)
 
-        assert self._client is not None
+        client = self._client
+        assert client is not None
 
         def _head() -> bool:
             try:
-                self._client.head_object(Bucket=self._bucket, Key=clean_key)
+                client.head_object(Bucket=self._bucket, Key=clean_key)
                 return True
             except ClientError as exc:
                 if _is_not_found_error(exc):
@@ -358,12 +363,13 @@ class S3StorageClient:
             )
             return f"{self.get_public_url(clean_key)}?expires={ttl}&exp_ts={exp_ts}&sig={sig}"
 
-        assert self._client is not None
+        client = self._client
+        assert client is not None
 
         def _sign() -> str:
             try:
                 return str(
-                    self._client.generate_presigned_url(
+                    client.generate_presigned_url(
                         ClientMethod="get_object",
                         Params={"Bucket": self._bucket, "Key": clean_key},
                         ExpiresIn=ttl,
