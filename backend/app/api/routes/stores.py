@@ -3,24 +3,28 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 import structlog
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import selectinload
 
 from app.api.deps import (
     db_session_dep,
     get_audit_pipeline,
     get_current_tenant,
     get_ssrf_guard,
+    get_storage_client,
 )
+from app.api.routes.public_audit import build_audit_report_response
 from app.api.schemas import (
     IncidentResponse,
     IncidentStatusUpdateRequest,
     PublicAuditCreateResponse,
+    PublicAuditReportResponse,
     RunSummaryResponse,
     StoreAuditTriggerRequest,
     StoreCreateRequest,
@@ -43,6 +47,7 @@ from app.db.models import (
 from app.db.session import get_db_manager
 from app.scanner.ssrf_guard import SSRFGuard
 from app.services.audit_pipeline import AuditPipeline
+from app.services.storage import S3StorageClient
 from app.worker.tasks import execute_audit_run_task
 
 logger = structlog.get_logger(__name__)
@@ -342,6 +347,7 @@ async def trigger_store_audit(
     store = await _get_owned_store(session, store_id=store_id, tenant_id=tenant.id)
 
     now = datetime.now(UTC)
+    expires_at = now + timedelta(days=settings.public_audit_token_ttl_days)
     run = AuditRun(
         store_id=store.id,
         tenant_id=tenant.id,
@@ -350,7 +356,11 @@ async def trigger_store_audit(
         store_url=store.url,
         store_domain=store.domain,
         status="pending",
+        progress_step="queued",
+        progress_percent=5,
+        partial_results={},
         report_payload={},
+        expires_at=expires_at,
         started_at=now,
         created_at=now,
     )
@@ -401,6 +411,8 @@ async def trigger_store_audit(
         store_url=run.store_url,
         store_domain=run.store_domain,
         report_url=f"{frontend_base}/audit/{run.public_token}",
+        deduplicated=False,
+        expires_at=run.expires_at,
         created_at=run.created_at,
     )
 
@@ -424,6 +436,34 @@ async def list_store_runs(
     )
     rows = (await session.execute(stmt)).scalars().all()
     return [RunSummaryResponse.model_validate(r) for r in rows]
+
+
+@router.get("/{store_id}/runs/{run_id}", response_model=PublicAuditReportResponse)
+async def get_store_run_report(
+    store_id: uuid.UUID,
+    run_id: uuid.UUID,
+    tenant: Annotated[Tenant, Depends(get_current_tenant)],
+    session: Annotated[AsyncSession, Depends(db_session_dep)],
+    storage: Annotated[S3StorageClient, Depends(get_storage_client)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> PublicAuditReportResponse:
+    """Retrieve a full audit report scoped strictly to `tenant.id` and `store_id` (zero IDOR)."""
+    store = await _get_owned_store(session, store_id=store_id, tenant_id=tenant.id)
+    stmt = (
+        select(AuditRun)
+        .options(
+            selectinload(AuditRun.script_snapshots),
+            selectinload(AuditRun.incidents),
+        )
+        .where(AuditRun.id == run_id, AuditRun.store_id == store.id)
+    )
+    run = (await session.execute(stmt)).scalar_one_or_none()
+    if run is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Run not found.",
+        )
+    return await build_audit_report_response(run, storage=storage, settings=settings)
 
 
 @router.get("/{store_id}/incidents", response_model=list[IncidentResponse])

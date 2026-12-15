@@ -234,9 +234,19 @@ class AuditRun(Base):
     diff_desktop_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
 
     report_payload: Mapped[dict[str, Any]] = mapped_column(JSONBType, nullable=False, default=dict)
+    partial_results: Mapped[dict[str, Any]] = mapped_column(JSONBType, nullable=False, default=dict)
+    progress_step: Mapped[str] = mapped_column(
+        String(48), nullable=False, default="queued", server_default="queued"
+    )
+    progress_percent: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
     ai_diagnosis: Mapped[dict[str, Any] | None] = mapped_column(JSONBType, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
     started_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utcnow
     )

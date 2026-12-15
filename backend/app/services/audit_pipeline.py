@@ -209,6 +209,8 @@ class AuditPipeline:
         )
 
         run.status = "running"
+        run.progress_step = "running_mobile_checkout"
+        run.progress_percent = 40
         run.started_at = datetime.now(UTC)
         await session.flush()
 
@@ -225,6 +227,8 @@ class AuditPipeline:
             artifact_dirs = _collect_artifact_dirs(audit_result)
         except Exception as exc:
             run.status = ScanStatus.ERROR.value
+            run.progress_step = "failed"
+            run.progress_percent = 100
             run.error_message = str(exc) or type(exc).__name__
             run.finished_at = datetime.now(UTC)
             if store is not None:
@@ -267,6 +271,8 @@ class AuditPipeline:
         # 1. Cleanly isolate non-outage states (/password & Cloudflare bot_challenge)
         if audit_result.status in {ScanStatus.PASSWORD_PROTECTED, ScanStatus.BOT_CHALLENGE}:
             run.status = audit_result.status.value
+            run.progress_step = "completed"
+            run.progress_percent = 100
             run.incidents_count = 0
             run.ai_diagnosis = None
             run.report_payload = {
@@ -474,6 +480,8 @@ class AuditPipeline:
 
         # 5. Populate Run telemetry & JSONB report payload (single source of truth counters)
         run.status = final_status.value
+        run.progress_step = "completed"
+        run.progress_percent = 100
         run.checkout_hijack_detected = audit_result.checkout_hijack_detected
         run.duplicate_jquery_detected = audit_result.duplicate_jquery_detected
         run.deprecated_script_tags_count = len(deprecated_apps)

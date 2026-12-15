@@ -19,6 +19,7 @@ from app.services.ai_diagnostics import AIDiagnosticsService
 from app.services.audit_pipeline import AuditPipeline
 from app.services.billing import BillingService
 from app.services.notifications import NotificationService
+from app.services.public_audit_guard import PublicAuditGuard
 from app.services.security_diff import SecurityDiffEngine
 from app.services.storage import S3StorageClient
 from app.services.visual_diff import VisualComparator
@@ -74,6 +75,18 @@ def get_billing_service(
 ) -> BillingService:
     """Return the Stripe subscription billing service."""
     return BillingService(settings=settings)
+
+
+def get_public_audit_guard(
+    request: Request,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> PublicAuditGuard:
+    """Return the shared PublicAuditGuard (rate-limit, 15m dedup, Turnstile) on app.state."""
+    guard: PublicAuditGuard | None = getattr(request.app.state, "public_audit_guard", None)
+    if guard is None:
+        guard = PublicAuditGuard(settings=settings)
+        request.app.state.public_audit_guard = guard
+    return guard
 
 
 def get_store_auditor(
@@ -134,3 +147,13 @@ async def get_current_tenant(
             detail="Invalid or inactive API key.",
         )
     return tenant
+
+
+async def get_optional_tenant(
+    session: Annotated[AsyncSession, Depends(db_session_dep)],
+    x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
+) -> Tenant | None:
+    """Return the authenticated Tenant when `X-API-Key` is provided, or `None` for anonymous callers."""
+    if not x_api_key or not x_api_key.strip():
+        return None
+    return await get_current_tenant(session=session, x_api_key=x_api_key)

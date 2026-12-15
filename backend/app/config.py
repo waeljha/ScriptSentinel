@@ -35,10 +35,21 @@ class Settings(BaseSettings):
         ]
     )
 
-    # Security / Auth
+    # Security / Auth / Anti-Abuse
     secret_key: str = Field(default="dev-insecure-secret-key-replace-in-prod")
     jwt_algorithm: str = Field(default="HS256")
     jwt_expire_minutes: int = Field(default=10080)
+    sentry_dsn: str | None = Field(default=None)
+    turnstile_secret_key: str | None = Field(default=None)
+    turnstile_verify_url: str = Field(
+        default="https://challenges.cloudflare.com/turnstile/v0/siteverify"
+    )
+    public_audit_rate_limit_per_ip: int = Field(default=10, ge=1)
+    public_audit_rate_limit_per_domain: int = Field(default=5, ge=1)
+    public_audit_rate_window_seconds: int = Field(default=3600, ge=10)
+    public_audit_dedup_ttl_seconds: int = Field(default=900, ge=0)
+    public_audit_token_ttl_days: int = Field(default=7, ge=1)
+    signed_artifact_ttl_seconds: int = Field(default=900, ge=60)
 
     # Database & Redis
     database_url: str = Field(
@@ -61,6 +72,8 @@ class Settings(BaseSettings):
     # Playwright Scanner & Memory Limits
     playwright_headless: bool = Field(default=True)
     browser_recycle_after_runs: int = Field(default=50, ge=1)
+    max_concurrent_browser_contexts: int = Field(default=2, ge=1, le=8)
+    store_lock_ttl_seconds: int = Field(default=300, ge=30)
     scan_navigation_timeout_ms: int = Field(default=30_000, ge=1_000)
     scan_action_timeout_ms: int = Field(default=12_000, ge=1_000)
     scan_artifacts_dir: Path = Field(default=Path("./.scan_artifacts"))
@@ -80,7 +93,7 @@ class Settings(BaseSettings):
     openai_api_key: str | None = Field(default=None)
     anthropic_api_key: str | None = Field(default=None)
     gemini_api_key: str | None = Field(default=None)
-    ai_timeout_seconds: float = Field(default=25.0, gt=1.0)
+    ai_timeout_seconds: float = Field(default=10.0, gt=1.0)
 
     # Notifications
     resend_api_key: str | None = Field(default=None)

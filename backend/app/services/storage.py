@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import mimetypes
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +20,7 @@ import structlog
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
+from app.api.security import sign_local_artifact_key
 from app.config import Settings, get_settings
 
 logger = structlog.get_logger(__name__)
@@ -340,12 +342,21 @@ class S3StorageClient:
 
         return await asyncio.to_thread(_head)
 
-    async def generate_presigned_url(self, key: str, *, expires_in: int = 3600) -> str:
-        """Generate a time-limited signed GET URL for private objects (e.g., baselines)."""
+    async def generate_presigned_url(
+        self, key: str, *, expires_in: int | None = None
+    ) -> str:
+        """Generate a short-lived signed GET URL (default 15m TTL) for R2/S3 or local disk."""
         clean_key = key.lstrip("/")
+        ttl = expires_in if expires_in is not None else self._settings.signed_artifact_ttl_seconds
 
         if self._use_local:
-            return f"{self.get_public_url(clean_key)}?expires={expires_in}"
+            exp_ts = int(time.time()) + ttl
+            sig = sign_local_artifact_key(
+                clean_key,
+                secret_key=self._settings.secret_key,
+                expires_at_ts=exp_ts,
+            )
+            return f"{self.get_public_url(clean_key)}?expires={ttl}&exp_ts={exp_ts}&sig={sig}"
 
         assert self._client is not None
 
@@ -355,7 +366,7 @@ class S3StorageClient:
                     self._client.generate_presigned_url(
                         ClientMethod="get_object",
                         Params={"Bucket": self._bucket, "Key": clean_key},
-                        ExpiresIn=expires_in,
+                        ExpiresIn=ttl,
                     )
                 )
             except (ClientError, BotoCoreError) as exc:

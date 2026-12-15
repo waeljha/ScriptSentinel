@@ -62,9 +62,10 @@ class TenantCreateResponse(TenantResponse):
 # ---------------------------------------------------------------------------
 class PublicAuditCreateRequest(BaseModel):
     store_url: str = Field(min_length=8, max_length=2048)
+    turnstile_token: str | None = Field(default=None, max_length=4096)
     wait: bool = Field(
         default=False,
-        description="If true, waits for the audit to complete before returning.",
+        description="Deprecated and ignored on public endpoint (always runs asynchronously).",
     )
 
 
@@ -75,6 +76,8 @@ class PublicAuditCreateResponse(BaseModel):
     store_url: str
     store_domain: str
     report_url: str
+    deduplicated: bool = False
+    expires_at: datetime | None = None
     created_at: datetime
 
 
@@ -183,11 +186,21 @@ class PublicAuditReportResponse(BaseModel):
     incidents: list[IncidentResponse] = Field(default_factory=list)
     ai_diagnosis: dict[str, Any] | None = None
     report_payload: dict[str, Any] = Field(default_factory=dict)
+    partial_results: dict[str, Any] = Field(default_factory=dict)
+    progress_step: str = "completed"
+    progress_percent: int = 100
     error_message: str | None = None
 
+    expires_at: datetime | None = None
     started_at: datetime
     finished_at: datetime | None = None
     created_at: datetime
+
+
+class SignedArtifactUrlResponse(BaseModel):
+    artifact_kind: str
+    url: str
+    expires_in: int
 
 
 # ---------------------------------------------------------------------------
