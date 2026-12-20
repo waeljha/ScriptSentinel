@@ -24,6 +24,8 @@ export interface PublicAuditCreateResponse {
   store_url: string;
   store_domain: string;
   report_url: string;
+  deduplicated: boolean;
+  expires_at: string | null;
   created_at: string;
 }
 

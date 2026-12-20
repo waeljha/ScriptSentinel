@@ -26,6 +26,8 @@ describe("InstantAuditForm", () => {
       store_url: "https://demo-brand.myshopify.com/",
       store_domain: "demo-brand.myshopify.com",
       report_url: "http://localhost:3000/audit/tok_public_xyz",
+      deduplicated: false,
+      expires_at: "2026-12-21T18:00:00Z",
       created_at: "2026-12-14T18:00:00Z",
     });
 
