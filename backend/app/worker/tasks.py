@@ -339,6 +339,7 @@ async def execute_run_by_id(
                     store=store,
                     require_consensus=not is_public,
                     keep_video_always=is_public,
+                    session_factory=session_factory,
                 )
         else:
             completed = await pipeline.execute_run(
@@ -347,6 +348,7 @@ async def execute_run_by_id(
                 store=store,
                 require_consensus=not is_public,
                 keep_video_always=is_public,
+                session_factory=session_factory,
             )
 
         return {

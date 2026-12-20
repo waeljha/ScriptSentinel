@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Any, cast
 
 import structlog
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
@@ -21,10 +21,15 @@ from app.api.deps import (
     get_storage_client,
 )
 from app.api.schemas import (
+    AiBotAccessStatus,
+    AiBotName,
+    AiReadinessResult,
+    AuditProgressStep,
     DeprecatedScriptTagAppResponse,
     IncidentResponse,
     PublicAuditCreateRequest,
     PublicAuditCreateResponse,
+    PublicAuditPartialResults,
     PublicAuditReportResponse,
     ScriptSnapshotResponse,
 )
@@ -54,6 +59,77 @@ logger = structlog.get_logger(__name__)
 
 router = APIRouter(prefix="/api/v1/public", tags=["public-audit"])
 
+_PROGRESS_STEP_ALIASES: dict[str, AuditProgressStep] = {
+    "queued": "queued",
+    "product_discovery": "product_discovery",
+    "mobile_scan": "mobile_scan",
+    "running_mobile_checkout": "mobile_scan",
+    "desktop_scan": "desktop_scan",
+    "analysis": "analysis",
+    "complete": "complete",
+    "completed": "complete",
+    "failed": "failed",
+}
+_AI_BOT_NAMES: tuple[AiBotName, ...] = (
+    "GPTBot",
+    "OAI-SearchBot",
+    "PerplexityBot",
+    "Google-Extended",
+)
+_VALID_BOT_STATUSES: frozenset[str] = frozenset({"allowed", "disallowed", "unspecified", "unknown"})
+_STRUCTURED_DATA_TYPES: tuple[str, ...] = ("Product", "Offer", "AggregateRating", "BreadcrumbList")
+
+
+def _normalize_progress_step(raw_step: str | None, *, default: AuditProgressStep) -> AuditProgressStep:
+    if not raw_step:
+        return default
+    return _PROGRESS_STEP_ALIASES.get(raw_step, default)
+
+
+def _coerce_ai_readiness(raw: object) -> AiReadinessResult | None:
+    """Convert raw `ai_readiness.py` JSONB payload into typed `AiReadinessResult`."""
+    if not isinstance(raw, dict):
+        return None
+    if raw.get("status") == "unavailable":
+        return AiReadinessResult(
+            status="unavailable",
+            error=str(raw.get("error")) if raw.get("error") is not None else None,
+        )
+    if "robots_bots" not in raw and "structured_data" not in raw:
+        return None
+
+    raw_bots = raw.get("robots_bots")
+    bots_dict: dict[AiBotName, AiBotAccessStatus] = {}
+    for bot in _AI_BOT_NAMES:
+        val = raw_bots.get(bot) if isinstance(raw_bots, dict) else None
+        bots_dict[bot] = (
+            cast(AiBotAccessStatus, val)
+            if isinstance(val, str) and val in _VALID_BOT_STATUSES
+            else "unknown"
+        )
+
+    raw_sd = raw.get("structured_data")
+    sd_dict: dict[str, bool] = {
+        schema_type: bool(raw_sd.get(schema_type)) if isinstance(raw_sd, dict) else False
+        for schema_type in _STRUCTURED_DATA_TYPES
+    }
+
+    robots_code = raw.get("robots_txt_status")
+    llms_code = raw.get("llms_txt_status")
+    ttfb = raw.get("mobile_ttfb_ms")
+    hint = raw.get("llms_txt_remediation_hint")
+
+    return AiReadinessResult(
+        status="ok",
+        robots_txt_status=robots_code if isinstance(robots_code, int) else None,
+        robots_bots=bots_dict,
+        llms_txt_status=llms_code if isinstance(llms_code, int) else None,
+        llms_txt_remediation_hint=hint if isinstance(hint, str) else None,
+        structured_data=sd_dict,
+        dawn_os2_structured_data=bool(raw.get("dawn_os2_structured_data", False)),
+        mobile_ttfb_ms=ttfb if isinstance(ttfb, int) else None,
+    )
+
 
 async def _run_public_audit_background(
     *,
@@ -75,6 +151,7 @@ async def _run_public_audit_background(
                 store=None,
                 require_consensus=False,
                 keep_video_always=True,
+                session_factory=session_factory,
             )
         except Exception as exc:  # noqa: BLE001 — background task boundary must not crash worker loop
             logger.error("public_audit_background_failed", run_id=str(run_id), error=str(exc))
@@ -199,17 +276,21 @@ async def build_audit_report_response(
         hijack_target_host = None
 
     terminal = run.status not in {"pending", "running"}
-    default_step = (
+    default_step: AuditProgressStep = (
         "failed"
         if run.status == ScanStatus.ERROR.value
-        else ("completed" if terminal else "queued")
+        else ("complete" if terminal else "queued")
     )
-    effective_step = run.progress_step or default_step
+    effective_step = _normalize_progress_step(run.progress_step, default=default_step)
     if terminal and effective_step == "queued":
         effective_step = default_step
     effective_percent = (
         100 if (terminal and run.progress_percent == 0) else run.progress_percent
     )
+
+    raw_partial: dict[str, Any] = run.partial_results if isinstance(run.partial_results, dict) else {}
+    raw_readiness = run.ai_readiness_json if run.ai_readiness_json is not None else raw_partial.get("ai_readiness")
+    ai_readiness = _coerce_ai_readiness(raw_readiness)
 
     return PublicAuditReportResponse(
         run_id=run.id,
@@ -245,8 +326,9 @@ async def build_audit_report_response(
         scripts=scripts,
         incidents=incidents,
         ai_diagnosis=run.ai_diagnosis,
+        ai_readiness=ai_readiness,
         report_payload=payload_dict,
-        partial_results=run.partial_results or {},
+        partial_results=PublicAuditPartialResults(ai_readiness=ai_readiness),
         progress_step=effective_step,
         progress_percent=effective_percent,
         error_message=run.error_message,

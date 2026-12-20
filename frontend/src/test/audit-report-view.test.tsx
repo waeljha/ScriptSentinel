@@ -1,9 +1,36 @@
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { AuditReportView } from "@/components/audit-report-view";
-import type { PublicAuditReport } from "@/lib/types";
+import { getPublicAuditReport } from "@/lib/api";
+import type { AiReadinessResult, PublicAuditReport } from "@/lib/types";
 import { EMPTY_SHA256 } from "@/lib/utils";
+
+vi.mock("@/lib/api", () => ({
+  getPublicAuditReport: vi.fn(),
+}));
+
+const SAMPLE_AI_READINESS: AiReadinessResult = {
+  status: "ok",
+  robots_txt_status: 200,
+  robots_bots: {
+    GPTBot: "allowed",
+    "OAI-SearchBot": "disallowed",
+    PerplexityBot: "unspecified",
+    "Google-Extended": "allowed",
+  },
+  llms_txt_status: 404,
+  llms_txt_remediation_hint:
+    "Add /llms.txt with your store name, canonical URL, product and category summaries, and key policies so AI crawlers can find authoritative storefront information.",
+  structured_data: {
+    Product: true,
+    Offer: true,
+    AggregateRating: false,
+    BreadcrumbList: true,
+  },
+  dawn_os2_structured_data: true,
+  mobile_ttfb_ms: 420,
+};
 
 const HIJACKED_REPORT: PublicAuditReport = {
   run_id: "run-001",
@@ -12,6 +39,11 @@ const HIJACKED_REPORT: PublicAuditReport = {
   status: "incident_detected",
   store_url: "https://maison-lumiere.fr/",
   store_domain: "maison-lumiere.fr",
+  progress_step: "complete",
+  progress_percent: 100,
+  ai_readiness: SAMPLE_AI_READINESS,
+  partial_results: { ai_readiness: SAMPLE_AI_READINESS },
+  expires_at: "2026-12-27T18:00:00Z",
   product_used_url: "https://maison-lumiere.fr/products/serum",
   duration_ms: 3200,
   checkout_hijack_detected: true,
@@ -156,6 +188,43 @@ const HIJACKED_REPORT: PublicAuditReport = {
 };
 
 describe("AuditReportView (/audit/[token])", () => {
+  it("polls live progress and renders AI readiness (ai_readiness.py contract) during scan", async () => {
+    const runningReport: PublicAuditReport = {
+      ...HIJACKED_REPORT,
+      status: "running",
+      progress_step: "mobile_scan",
+      progress_percent: 30,
+      ai_readiness: SAMPLE_AI_READINESS,
+      partial_results: { ai_readiness: SAMPLE_AI_READINESS },
+    };
+    vi.mocked(getPublicAuditReport).mockResolvedValueOnce(runningReport);
+
+    render(
+      <AuditReportView
+        token="tok_hijack_2027"
+        initialReport={{
+          ...runningReport,
+          progress_step: "product_discovery",
+          progress_percent: 15,
+          ai_readiness: null,
+          partial_results: { ai_readiness: null },
+        }}
+      />
+    );
+
+    expect(await screen.findByText("AI Readiness")).toBeInTheDocument();
+    expect(
+      screen.getAllByText("Scan mobile · 390 × 844").length
+    ).toBeGreaterThan(0);
+    expect(screen.getByText("420 ms")).toBeInTheDocument();
+    expect(screen.getByText("Dawn / OS 2.0 natif")).toBeInTheDocument();
+    expect(screen.getByText("BLOQUÉ")).toBeInTheDocument();
+    expect(screen.getByText("NON SPÉCIFIÉ")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(getPublicAuditReport).toHaveBeenCalledWith("tok_hijack_2027");
+    });
+  });
+
   it("renders WebM player, Checkout Hijacking evidence, March 2027 Script Tags, and viewport switcher", () => {
     render(
       <AuditReportView
@@ -187,6 +256,9 @@ describe("AuditReportView (/audit/[token])", () => {
     expect(
       screen.getByText(/Redirection critique du bouton Checkout/)
     ).toBeInTheDocument();
+    expect(screen.getByText("AI Readiness")).toBeInTheDocument();
+    expect(screen.getByText("GPTBot")).toBeInTheDocument();
+    expect(screen.getByText("420 ms")).toBeInTheDocument();
   });
 
   it("renders clean isolation notice for /password stores without raising false outage alerts", () => {

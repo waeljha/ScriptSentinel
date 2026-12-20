@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -147,6 +147,68 @@ class IncidentStatusUpdateRequest(BaseModel):
     status: IncidentStatus
 
 
+AuditProgressStep = Literal[
+    "queued",
+    "product_discovery",
+    "mobile_scan",
+    "desktop_scan",
+    "analysis",
+    "complete",
+    "failed",
+]
+
+AiBotName = Literal[
+    "GPTBot",
+    "OAI-SearchBot",
+    "PerplexityBot",
+    "Google-Extended",
+]
+
+AiBotAccessStatus = Literal["allowed", "disallowed", "unspecified", "unknown"]
+
+
+def _default_robots_bots() -> dict[AiBotName, AiBotAccessStatus]:
+    return {
+        "GPTBot": "unknown",
+        "OAI-SearchBot": "unknown",
+        "PerplexityBot": "unknown",
+        "Google-Extended": "unknown",
+    }
+
+
+def _default_structured_data() -> dict[str, bool]:
+    return {
+        "Product": False,
+        "Offer": False,
+        "AggregateRating": False,
+        "BreadcrumbList": False,
+    }
+
+
+class AiReadinessResult(BaseModel):
+    """Typed HTTP-only AI crawler & Shopify structured-data readiness result (`ai_readiness.py`)."""
+
+    status: Literal["ok", "unavailable"] = "ok"
+    robots_txt_status: int | None = None
+    robots_bots: dict[AiBotName, AiBotAccessStatus] = Field(
+        default_factory=_default_robots_bots
+    )
+    llms_txt_status: int | None = None
+    llms_txt_remediation_hint: str | None = None
+    structured_data: dict[str, bool] = Field(
+        default_factory=_default_structured_data
+    )
+    dawn_os2_structured_data: bool = False
+    mobile_ttfb_ms: int | None = None
+    error: str | None = None
+
+
+class PublicAuditPartialResults(BaseModel):
+    """Incremental results streamed during public audit execution."""
+
+    ai_readiness: AiReadinessResult | None = None
+
+
 class PublicAuditReportResponse(BaseModel):
     run_id: uuid.UUID
     public_token: str
@@ -185,9 +247,12 @@ class PublicAuditReportResponse(BaseModel):
     scripts: list[ScriptSnapshotResponse] = Field(default_factory=list)
     incidents: list[IncidentResponse] = Field(default_factory=list)
     ai_diagnosis: dict[str, Any] | None = None
+    ai_readiness: AiReadinessResult | None = None
     report_payload: dict[str, Any] = Field(default_factory=dict)
-    partial_results: dict[str, Any] = Field(default_factory=dict)
-    progress_step: str = "completed"
+    partial_results: PublicAuditPartialResults = Field(
+        default_factory=PublicAuditPartialResults
+    )
+    progress_step: AuditProgressStep = "complete"
     progress_percent: int = 100
     error_message: str | None = None
 

@@ -17,6 +17,43 @@ export type IncidentSeverity = "critical" | "high" | "medium" | "low";
 
 export type IncidentStatus = "open" | "acknowledged" | "resolved";
 
+export type AuditProgressStep =
+  | "queued"
+  | "product_discovery"
+  | "mobile_scan"
+  | "desktop_scan"
+  | "analysis"
+  | "complete"
+  | "failed";
+
+export type AiBotName =
+  | "GPTBot"
+  | "OAI-SearchBot"
+  | "PerplexityBot"
+  | "Google-Extended";
+
+export type AiBotAccessStatus =
+  | "allowed"
+  | "disallowed"
+  | "unspecified"
+  | "unknown";
+
+export interface AiReadinessResult {
+  status: "ok" | "unavailable";
+  robots_txt_status: number | null;
+  robots_bots: Record<AiBotName, AiBotAccessStatus>;
+  llms_txt_status: number | null;
+  llms_txt_remediation_hint: string | null;
+  structured_data: Record<string, boolean>;
+  dawn_os2_structured_data: boolean;
+  mobile_ttfb_ms: number | null;
+  error?: string | null;
+}
+
+export interface PublicAuditPartialResults {
+  ai_readiness: AiReadinessResult | null;
+}
+
 export interface PublicAuditCreateResponse {
   run_id: string;
   public_token: string;
@@ -234,9 +271,14 @@ export interface PublicAuditReport {
   scripts: ScriptSnapshotItem[];
   incidents: IncidentItem[];
   ai_diagnosis: AIDiagnosisPayload | null;
+  ai_readiness?: AiReadinessResult | null;
   report_payload: ReportPayload;
+  partial_results?: PublicAuditPartialResults;
+  progress_step?: AuditProgressStep;
+  progress_percent?: number;
   error_message: string | null;
 
+  expires_at?: string | null;
   started_at: string;
   finished_at: string | null;
   created_at: string;
@@ -314,8 +356,11 @@ export interface PlanCatalogItem {
   name: string;
   price_eur_monthly: number;
   currency: string;
+  tax_included: boolean;
   max_stores: number;
   check_interval_minutes: number;
+  monthly_runs: number;
+  video_retention_days: number;
   stripe_price_id: string;
   features: string[];
 }

@@ -12,6 +12,7 @@ Executes:
 
 from __future__ import annotations
 
+import asyncio
 import shutil
 import uuid
 from collections.abc import Awaitable, Callable
@@ -22,7 +23,7 @@ from typing import Any
 import httpx
 import structlog
 from sqlalchemy import desc, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.models import (
     AuditRun,
@@ -204,6 +205,7 @@ class AuditPipeline:
         store: Store | None = None,
         require_consensus: bool | None = None,
         keep_video_always: bool | None = None,
+        session_factory: async_sessionmaker[AsyncSession] | None = None,
     ) -> AuditRun:
         """Execute a pending `AuditRun` end-to-end and persist all derived records."""
         is_public = run.trigger == RunTrigger.PUBLIC_AUDIT.value
@@ -215,13 +217,77 @@ class AuditPipeline:
         )
 
         run.status = "running"
-        run.progress_step = "running_mobile_checkout"
-        run.progress_percent = 40
+        run.progress_step = "product_discovery"
+        run.progress_percent = 10
         run.started_at = datetime.now(UTC)
-        await session.flush()
+        if session_factory is not None:
+            await session.commit()
+        else:
+            await session.flush()
+
+        progress_lock = asyncio.Lock()
+
+        async def _report_progress(
+            step: str | None,
+            percent: int | None,
+            *,
+            partial_update: dict[str, Any] | None = None,
+            ai_readiness_update: dict[str, Any] | None = None,
+        ) -> None:
+            if session_factory is None:
+                if step is not None:
+                    run.progress_step = step
+                if percent is not None:
+                    run.progress_percent = percent
+                if partial_update is not None:
+                    merged = dict(run.partial_results or {})
+                    merged.update(partial_update)
+                    run.partial_results = merged
+                if ai_readiness_update is not None:
+                    run.ai_readiness_json = ai_readiness_update
+                return
+            async with progress_lock:
+                await self._persist_progress(
+                    session_factory,
+                    run.id,
+                    step=step,
+                    percent=percent,
+                    partial_results=partial_update,
+                    ai_readiness_json=ai_readiness_update,
+                )
+
+        async def _progress_hook(step: str, percent: int) -> None:
+            await _report_progress(step, percent)
+
+        readiness_payload: dict[str, Any] | None = None
+
+        async def _collect_ai_readiness() -> dict[str, Any]:
+            try:
+                scanned = await self._ai_readiness_scanner(run.store_url)
+            except (httpx.RequestError, TimeoutError, SSRFBlockedError) as exc:
+                logger.warning(
+                    "ai_readiness_scan_failed",
+                    run_id=str(run.id),
+                    error=type(exc).__name__,
+                )
+                scanned = {
+                    "status": "unavailable",
+                    "error": type(exc).__name__,
+                }
+            await _report_progress(
+                None,
+                None,
+                partial_update={"ai_readiness": scanned},
+                ai_readiness_update=scanned,
+            )
+            return scanned
 
         flow_repo = SQLAlchemyFlowRepository(session)
         artifact_dirs: set[Path] = set()
+        readiness_task: asyncio.Task[dict[str, Any]] | None = None
+        if is_public:
+            readiness_task = asyncio.create_task(_collect_ai_readiness())
+
         try:
             audit_result = await self._auditor.audit_store(
                 run.store_url,
@@ -229,25 +295,37 @@ class AuditPipeline:
                 keep_video_always=effective_keep_video,
                 flow_repository=flow_repo,
                 store_id=store.id if store is not None else None,
+                progress_hook=_progress_hook,
             )
             artifact_dirs = _collect_artifact_dirs(audit_result)
-            if audit_result.status not in {
+            if audit_result.status in {
                 ScanStatus.PASSWORD_PROTECTED,
                 ScanStatus.BOT_CHALLENGE,
             }:
-                try:
-                    run.ai_readiness_json = await self._ai_readiness_scanner(run.store_url)
-                except (httpx.RequestError, TimeoutError, SSRFBlockedError) as exc:
-                    logger.warning(
-                        "ai_readiness_scan_failed",
-                        run_id=str(run.id),
-                        error=type(exc).__name__,
-                    )
-                    run.ai_readiness_json = {
-                        "status": "unavailable",
-                        "error": type(exc).__name__,
-                    }
+                if readiness_task is not None and not readiness_task.done():
+                    readiness_task.cancel()
+                    try:
+                        await readiness_task
+                    except asyncio.CancelledError:
+                        pass
+                run.ai_readiness_json = None
+                run.partial_results = {}
+            else:
+                if readiness_task is not None:
+                    readiness_payload = await readiness_task
+                else:
+                    readiness_payload = await _collect_ai_readiness()
+                run.ai_readiness_json = readiness_payload
+                merged_partial = dict(run.partial_results or {})
+                merged_partial["ai_readiness"] = readiness_payload
+                run.partial_results = merged_partial
         except Exception as exc:
+            if readiness_task is not None and not readiness_task.done():
+                readiness_task.cancel()
+                try:
+                    await readiness_task
+                except asyncio.CancelledError:
+                    pass
             run.status = ScanStatus.ERROR.value
             run.progress_step = "failed"
             run.progress_percent = 100
@@ -272,6 +350,36 @@ class AuditPipeline:
         finally:
             _cleanup_dirs(artifact_dirs)
 
+    @staticmethod
+    async def _persist_progress(
+        session_factory: async_sessionmaker[AsyncSession],
+        run_id: uuid.UUID,
+        *,
+        step: str | None,
+        percent: int | None,
+        partial_results: dict[str, Any] | None = None,
+        ai_readiness_json: dict[str, Any] | None = None,
+    ) -> None:
+        async with session_factory() as progress_session:
+            run_row = (
+                await progress_session.execute(
+                    select(AuditRun).where(AuditRun.id == run_id)
+                )
+            ).scalar_one_or_none()
+            if run_row is None:
+                return
+            if step is not None:
+                run_row.progress_step = step
+            if percent is not None:
+                run_row.progress_percent = percent
+            if partial_results is not None:
+                merged = dict(run_row.partial_results or {})
+                merged.update(partial_results)
+                run_row.partial_results = merged
+            if ai_readiness_json is not None:
+                run_row.ai_readiness_json = ai_readiness_json
+            await progress_session.commit()
+
     async def _process_and_persist_result(
         self,
         *,
@@ -293,7 +401,7 @@ class AuditPipeline:
         # 1. Cleanly isolate non-outage states (/password & Cloudflare bot_challenge)
         if audit_result.status in {ScanStatus.PASSWORD_PROTECTED, ScanStatus.BOT_CHALLENGE}:
             run.status = audit_result.status.value
-            run.progress_step = "completed"
+            run.progress_step = "complete"
             run.progress_percent = 100
             run.incidents_count = 0
             run.ai_diagnosis = None
@@ -502,7 +610,7 @@ class AuditPipeline:
 
         # 5. Populate Run telemetry & JSONB report payload (single source of truth counters)
         run.status = final_status.value
-        run.progress_step = "completed"
+        run.progress_step = "complete"
         run.progress_percent = 100
         run.checkout_hijack_detected = audit_result.checkout_hijack_detected
         run.duplicate_jquery_detected = audit_result.duplicate_jquery_detected

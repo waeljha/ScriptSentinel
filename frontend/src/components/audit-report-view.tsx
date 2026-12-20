@@ -1,13 +1,12 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import {
   AlertTriangle,
   CalendarClock,
   CheckCircle2,
   Copy,
   ExternalLink,
-  Loader2,
   Lock,
   Monitor,
   ShieldAlert,
@@ -16,7 +15,8 @@ import {
   Sparkles,
   Video,
 } from "lucide-react";
-import { getPublicAuditReport } from "@/lib/api";
+import { AiReadinessCard } from "@/components/audit/ai-readiness-card";
+import { LiveProgressStepper } from "@/components/audit/live-progress-stepper";
 import type { PublicAuditReport, ViewportTelemetry } from "@/lib/types";
 import {
   formatDateTime,
@@ -60,43 +60,6 @@ export function AuditReportView({
   );
   const [copied, setCopied] = useState(false);
 
-  useEffect(() => {
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-
-    async function fetchAndPoll(): Promise<void> {
-      try {
-        const data = await getPublicAuditReport(token);
-        if (cancelled) return;
-        setReport(data);
-        setError(null);
-        if (data.status === "pending" || data.status === "running") {
-          timer = setTimeout(fetchAndPoll, 2500);
-        }
-      } catch (err) {
-        if (cancelled) return;
-        setError(
-          err instanceof Error
-            ? err.message
-            : "Rapport d'audit introuvable ou expiré."
-        );
-      }
-    }
-
-    if (
-      !initialReport ||
-      initialReport.status === "pending" ||
-      initialReport.status === "running"
-    ) {
-      void fetchAndPoll();
-    }
-
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-    };
-  }, [token, initialReport]);
-
   async function handleCopyShareUrl(): Promise<void> {
     if (typeof window === "undefined") return;
     try {
@@ -126,24 +89,15 @@ export function AuditReportView({
 
   if (!report || report.status === "pending" || report.status === "running") {
     return (
-      <div className="mx-auto max-w-3xl px-4 py-20 text-center">
-        <Card>
-          <CardContent className="py-12">
-            <Loader2 className="mx-auto h-10 w-10 animate-spin text-indigo-500" />
-            <h1 className="mt-4 font-serif text-2xl text-[#12141c]">
-              Simulation du parcours acheteur en cours…
-            </h1>
-            <p className="mt-2 text-sm text-[#5b6275]">
-              {report?.store_domain
-                ? `Boutique : ${report.store_domain} — `
-                : ""}
-              Exécution Chromium Mobile (390×844) &amp; Desktop (1280×800) :{" "}
-              Accueil → Produit → Ajout au panier → Clic Checkout (arrêt avant
-              paiement).
-            </p>
-          </CardContent>
-        </Card>
-      </div>
+      <LiveProgressStepper
+        token={token}
+        report={report}
+        shouldPoll={
+          !report || report.status === "pending" || report.status === "running"
+        }
+        onReport={setReport}
+        onError={setError}
+      />
     );
   }
 
@@ -361,6 +315,14 @@ export function AuditReportView({
           </CardContent>
         </Card>
       </div>
+
+      {(report.ai_readiness ?? report.partial_results?.ai_readiness) ? (
+        <AiReadinessCard
+          result={
+            (report.ai_readiness ?? report.partial_results?.ai_readiness)!
+          }
+        />
+      ) : null}
 
       {/* Event-Driven AI / Deterministic Diagnosis */}
       {report.ai_diagnosis ? (

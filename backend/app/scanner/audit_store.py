@@ -88,6 +88,7 @@ from app.scanner.ssrf_guard import (
 logger = structlog.get_logger(__name__)
 
 ContextHook = Callable[[BrowserContext], Awaitable[None]]
+ProgressHook = Callable[[str, int], Awaitable[None]]
 
 __all__ = [
     "CHROMIUM_HARDENED_ARGS",
@@ -96,6 +97,7 @@ __all__ = [
     "MOBILE_USER_AGENT",
     "BrowserManager",
     "ContextHook",
+    "ProgressHook",
     "StoreAuditor",
     "ViewportSpec",
 ]
@@ -161,6 +163,7 @@ class StoreAuditor:
         context_hook: ContextHook | None = None,
         flow_repository: FlowRepository | None = None,
         store_id: uuid.UUID | None = None,
+        progress_hook: ProgressHook | None = None,
     ) -> StoreAuditResult:
         """Execute a multi-viewport Shopify audit with consensus & self-healing flow recovery."""
         return await self._browser_manager.run_playwright_coro(
@@ -174,6 +177,7 @@ class StoreAuditor:
                 context_hook=context_hook,
                 flow_repository=flow_repository,
                 store_id=store_id,
+                progress_hook=progress_hook,
             )
         )
 
@@ -189,6 +193,7 @@ class StoreAuditor:
         context_hook: ContextHook | None = None,
         flow_repository: FlowRepository | None = None,
         store_id: uuid.UUID | None = None,
+        progress_hook: ProgressHook | None = None,
     ) -> StoreAuditResult:
         started_at = datetime.now(UTC)
         t0 = time.perf_counter()
@@ -199,6 +204,8 @@ class StoreAuditor:
         cached_recipe = await active_flow_repo.get_recipe(store_domain)
 
         discovery = product_discovery_override
+        if progress_hook is not None:
+            await progress_hook("product_discovery", 15)
         if discovery is None:
             discovery = await find_available_product(
                 validated.origin,
@@ -231,6 +238,11 @@ class StoreAuditor:
         product_used_url: str | None = discovery.product_url
 
         for profile in viewports:
+            if progress_hook is not None:
+                await progress_hook(
+                    "mobile_scan" if profile == ViewportProfile.MOBILE else "desktop_scan",
+                    30 if profile == ViewportProfile.MOBILE else 65,
+                )
             vp_dir = base_artifacts / f"{run_id}_{profile.value}"
             vp_result, cache_invalidated = await self._audit_single_viewport(
                 store_url=validated.normalized_url,
@@ -297,6 +309,9 @@ class StoreAuditor:
                     cached_recipe=crec,
                 ),
             )
+
+        if progress_hook is not None:
+            await progress_hook("analysis", 85)
 
         return aggregate_store_audit_result(
             store_url=validated.normalized_url,
