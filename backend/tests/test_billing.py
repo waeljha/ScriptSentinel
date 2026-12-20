@@ -150,19 +150,28 @@ async def test_plan_catalog_checkout_portal_and_signed_webhook_lifecycle(
     client: httpx.AsyncClient = billing_harness["client"]
     webhook_secret: str = billing_harness["webhook_secret"]
 
-    # 1. Verify public plan catalog (39€ Starter 6h, 89€ Pro 1h, 229€ Agency 15m)
+    # 1. Verify public plan catalog (39€ Starter 6h, 89€ Pro 1h, 229€ Agency 15m HT)
     plans_resp = await client.get("/api/v1/billing/plans")
     assert plans_resp.status_code == 200
     plans = {p["tier"]: p for p in plans_resp.json()}
     assert plans["starter"]["price_eur_monthly"] == 39
+    assert plans["starter"]["tax_included"] is False
     assert plans["starter"]["check_interval_minutes"] == 360
     assert plans["starter"]["max_stores"] == 1
+    assert plans["starter"]["monthly_runs"] == 150
+    assert plans["starter"]["video_retention_days"] == 14
     assert plans["professional"]["price_eur_monthly"] == 89
+    assert plans["professional"]["tax_included"] is False
     assert plans["professional"]["check_interval_minutes"] == 60
     assert plans["professional"]["max_stores"] == 5
+    assert plans["professional"]["monthly_runs"] == 4000
+    assert plans["professional"]["video_retention_days"] == 30
     assert plans["agency"]["price_eur_monthly"] == 229
+    assert plans["agency"]["tax_included"] is False
     assert plans["agency"]["check_interval_minutes"] == 15
     assert plans["agency"]["max_stores"] == 25
+    assert plans["agency"]["monthly_runs"] == 75000
+    assert plans["agency"]["video_retention_days"] == 90
 
     # 2. Create a Free tenant with 1 store (360m interval)
     t_resp = await client.post(

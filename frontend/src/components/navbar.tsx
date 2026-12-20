@@ -76,10 +76,10 @@ export function Navbar(): React.ReactElement {
             </Button>
           ) : (
             <Link
-              href="/dashboard"
+              href="/#audit-gratuit"
               className="ml-1 hidden rounded-full bg-[#12141c] px-4 py-1.5 text-xs font-medium text-white shadow-sm transition-all hover:bg-[#232736] sm:inline-flex"
             >
-              Démarrer
+              Audit gratuit
             </Link>
           )}
         </nav>

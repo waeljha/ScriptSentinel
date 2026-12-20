@@ -32,7 +32,7 @@ router = APIRouter(prefix="/api/v1/billing", tags=["billing"])
 async def list_billing_plans(
     billing: Annotated[BillingService, Depends(get_billing_service)],
 ) -> list[PlanCatalogItem]:
-    """Return commercial subscription plans (Starter 39€, Professional 89€, Agency 229€)."""
+    """Return the public 39€/89€/229€ HT self-serve subscription catalog."""
     return billing.get_plan_catalog()
 
 
@@ -80,7 +80,7 @@ async def create_checkout_session(
     session: Annotated[AsyncSession, Depends(db_session_dep)],
     billing: Annotated[BillingService, Depends(get_billing_service)],
 ) -> BillingCheckoutResponse:
-    """Create a Stripe Checkout Session to subscribe or upgrade to Starter/Professional/Agency."""
+    """Create a Stripe Checkout Session for a paid self-serve plan."""
     try:
         result = await billing.create_checkout_session(
             session,

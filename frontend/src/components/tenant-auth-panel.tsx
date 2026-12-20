@@ -1,8 +1,12 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { KeyRound, UserPlus, AlertCircle, CheckCircle2 } from "lucide-react";
-import { createTenant, getMyTenant } from "@/lib/api";
+import {
+  createCheckoutSession,
+  createTenant,
+  getMyTenant,
+} from "@/lib/api";
 import { setStoredApiKey } from "@/lib/auth-store";
 import type { PlanTier } from "@/lib/types";
 import { Button } from "@/components/ui/button";
@@ -31,6 +35,10 @@ export function TenantAuthPanel({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [createdKey, setCreatedKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPlan(defaultPlan);
+  }, [defaultPlan]);
 
   async function handleLogin(e: React.FormEvent): Promise<void> {
     e.preventDefault();
@@ -65,11 +73,15 @@ export function TenantAuthPanel({
       const created = await createTenant({
         name: name.trim(),
         email: email.trim(),
-        plan,
+        plan: "free",
         slack_webhook_url: slackWebhook.trim() || undefined,
       });
       setCreatedKey(created.api_key);
       setStoredApiKey(created.api_key);
+      if (plan !== "free") {
+        const checkout = await createCheckoutSession(created.api_key, plan);
+        window.location.assign(checkout.checkout_url);
+      }
     } catch (err) {
       setError(
         err instanceof Error
@@ -209,13 +221,14 @@ export function TenantAuthPanel({
                   onChange={(e) => setPlan(e.target.value as PlanTier)}
                   className="flex h-10 w-full rounded-2xl border border-slate-200/90 bg-white/90 px-3.5 py-2 text-sm text-[#12141c] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/60"
                 >
-                  <option value="free">Essai Gratuit (1 boutique — scan 6 h)</option>
-                  <option value="starter">Starter — 39 €/mois (1 boutique — scan 6 h)</option>
+                  <option value="starter">
+                    Starter — 39 €/mois HT (1 boutique • 6 h • 150 runs/mois)
+                  </option>
                   <option value="professional">
-                    Professional — 89 €/mois (5 boutiques — scan 1 h)
+                    Professional — 89 €/mois HT (5 boutiques • 1 h • 4 000 runs/mois)
                   </option>
                   <option value="agency">
-                    Agency — 229 €/mois (25 boutiques — scan 15 min + PDF)
+                    Agency — 229 €/mois HT (25 boutiques • 15 min • 75 000 runs/mois)
                   </option>
                 </select>
               </div>
@@ -234,7 +247,9 @@ export function TenantAuthPanel({
                 />
               </div>
               <Button type="submit" disabled={loading} className="w-full">
-                {loading ? "Création en cours…" : "Créer le compte & accéder au Dashboard"}
+                {loading
+                  ? "Création du compte & redirection Stripe…"
+                  : "Continuer vers le paiement Stripe"}
               </Button>
             </form>
           )}

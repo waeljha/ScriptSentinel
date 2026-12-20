@@ -57,6 +57,7 @@ import { Input } from "@/components/ui/input";
 
 export default function ClientDashboardPage(): React.ReactElement {
   const apiKey = useApiKey();
+  const [selectedPlan, setSelectedPlan] = useState<PlanTier>("starter");
 
   const [tenant, setTenant] = useState<TenantProfile | null>(null);
   const [subscription, setSubscription] =
@@ -128,6 +129,13 @@ export default function ClientDashboardPage(): React.ReactElement {
   }, [apiKey, loadWorkspace]);
 
   useEffect(() => {
+    const plan = new URLSearchParams(window.location.search).get("plan");
+    if (plan === "starter" || plan === "professional" || plan === "agency") {
+      setSelectedPlan(plan);
+    }
+  }, []);
+
+  useEffect(() => {
     if (apiKey && selectedStoreId) {
       void loadStoreDetails(apiKey, selectedStoreId);
     } else {
@@ -139,7 +147,7 @@ export default function ClientDashboardPage(): React.ReactElement {
   if (!apiKey) {
     return (
       <div className="px-4">
-        <TenantAuthPanel defaultPlan="starter" />
+        <TenantAuthPanel defaultPlan={selectedPlan} />
       </div>
     );
   }
@@ -393,8 +401,10 @@ export default function ClientDashboardPage(): React.ReactElement {
               Passez à une surveillance plus fréquente avec Stripe Billing
             </div>
             <div className="mt-0.5 text-xs text-[#3f475e]">
-              Starter 39 €/mois (1 boutique • 6 h) • Professional 89 €/mois (5
-              boutiques • 1 h) • Agency 229 €/mois (25 boutiques • 15 min + PDF)
+              Starter 39 €/mois HT (1 boutique • 6 h • 150 runs/mois • vidéo 14 j)
+              • Professional 89 €/mois HT (5 boutiques • 1 h • 4 000 runs/mois •
+              vidéo 30 j) • Agency 229 €/mois HT (25 boutiques • 15 min •
+              75 000 runs/mois • vidéo 90 j)
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -403,21 +413,21 @@ export default function ClientDashboardPage(): React.ReactElement {
               variant="outline"
               onClick={() => void handleUpgrade("starter")}
             >
-              Starter (39 €)
+              Starter (39 € HT)
             </Button>
             <Button
               size="sm"
               variant="primary"
               onClick={() => void handleUpgrade("professional")}
             >
-              Professional (89 €)
+              Professional (89 € HT)
             </Button>
             <Button
               size="sm"
               variant="outline"
               onClick={() => void handleUpgrade("agency")}
             >
-              Agency (229 €)
+              Agency (229 € HT)
             </Button>
           </div>
         </div>

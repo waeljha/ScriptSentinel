@@ -29,12 +29,12 @@ const PLANS = [
     cadence: "Toutes les 6 heures",
     stores: "1 boutique Shopify",
     highlight: false,
-    href: "/dashboard",
+    href: "/dashboard?plan=starter",
     features: [
-      "Parcours Mobile (390×844) & Desktop (1280×800)",
+      "150 runs/mois : parcours dual-viewport Mobile (390×844) & Desktop (1280×800)",
       "Détection Checkout Hijacking + consensus anti-faux-positif",
       "Audit Script Tags échéance 1er mars 2027 (58+ apps)",
-      "Preuve vidéo WebM & alertes Email / Slack",
+      "Preuve vidéo WebM (rétention 14 jours) & alertes Email / Slack",
     ],
   },
   {
@@ -43,12 +43,12 @@ const PLANS = [
     cadence: "Toutes les 1 heure",
     stores: "Jusqu'à 5 boutiques",
     highlight: true,
-    href: "/dashboard",
+    href: "/dashboard?plan=professional",
     features: [
-      "Surveillance horaire haute fidélité",
+      "4 000 runs/mois : parcours dual-viewport toutes les heures",
       "Diff d'intégrité SHA-256 des scripts tiers",
       "Comparateur visuel local SSIM (0 coût IA sur run sain)",
-      "Diagnostic IA événementiel + alertes Slack Block Kit",
+      "Diagnostic IA événementiel, preuve vidéo WebM (30 jours) & alertes Slack",
     ],
   },
   {
@@ -57,12 +57,12 @@ const PLANS = [
     cadence: "Toutes les 15 minutes",
     stores: "Jusqu'à 25 boutiques clientes",
     highlight: false,
-    href: "/agency",
+    href: "/dashboard?plan=agency",
     features: [
-      "Centre de contrôle multi-boutiques Agence",
+      "75 000 runs/mois : centre de contrôle multi-boutiques Agence",
       "Export PDF client co-brandé (conformité Mars 2027)",
-      "Cadence 15 minutes + détection mutations SHA-256",
-      "Webhooks Slack dédiés par boutique cliente",
+      "Cadence 15 minutes + détection mutations SHA-256 & SSIM",
+      "Preuve vidéo WebM (rétention 90 jours) & webhooks Slack dédiés",
     ],
   },
 ];
@@ -102,7 +102,7 @@ export default function LandingPage(): React.ReactElement {
             <strong>Script Tags dépréciés en mars 2027</strong>.
           </p>
 
-          <div className="mt-9 flex w-full justify-center">
+          <div id="audit-gratuit" className="mt-9 flex w-full justify-center">
             <InstantAuditForm />
           </div>
 
@@ -388,10 +388,10 @@ export default function LandingPage(): React.ReactElement {
               </p>
               <div className="pt-2">
                 <Link
-                  href="/agency"
+                  href="/#audit-gratuit"
                   className="inline-flex h-11 items-center justify-center rounded-full bg-[#12141c] px-6 text-sm font-medium text-white shadow-sm transition-all hover:bg-[#242838]"
                 >
-                  Ouvrir le Portail Agence
+                  Lancer l&apos;audit gratuit
                 </Link>
               </div>
             </div>
@@ -468,7 +468,7 @@ export default function LandingPage(): React.ReactElement {
                       : "border border-slate-200 bg-white text-[#12141c] hover:bg-slate-50"
                   }`}
                 >
-                  Démarrer avec {plan.name}
+                  Choisir {plan.name}
                 </Link>
               </CardContent>
             </Card>

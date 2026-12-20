@@ -1,5 +1,5 @@
-- Fait : Fix mobile `390x844` headless + contrat `PublicAuditCreateResponse`; Étape 2.1 AI readiness HTTP, persistance, migration et tests.
-- En cours : Aucun.
-- Bloqué : Aucun ; suite Phase 2 en attente du GO.
-- Prochain checkpoint : Reprise après GO ; frontend/pricing hors scope de l’Étape 2.1.
-- Risques P0/P1 : CLI absents (`gitleaks`, `semgrep`, `biome`, `pnpm`, `rtk`, `repomix`) ; drift `PublicAuditReport` ; 13 fichiers legacy backend >350 lignes.
+- Fait : `main` sécurisé (`e67762e`, `4bc432e`); intégration sélective Copilot sur `feat/integrate-copilot-phase2` (live progress + UI alignée sur `ai_readiness.py` + pricing 39/89/229 € HT + quotas A + `API_CONTRACT.md` D); aucun doublon `ai_readiness_probe.py`.
+- En cours : Validation finale `feat/integrate-copilot-phase2` avant merge dans `main`.
+- Bloqué : En attente GO utilisateur pour merger `feat/integrate-copilot-phase2` -> `main` et purger les worktrees Copilot.
+- Prochain checkpoint : Merge + Phase Stripe/quotas/grâce 7j/welcome email + Dashboard dark mode + durcissement SSRF/R2 privé.
+- Risques P0/P1 : CLI absents (`gitleaks`, `semgrep`, `biome`, `pnpm`); failles prod restantes à traiter étape suivante (R2 privé, auth runs privés, escalade `POST /tenants`, quotas mensuels/grâce).

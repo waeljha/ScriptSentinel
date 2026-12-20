@@ -44,8 +44,11 @@ class PlanCatalogItem(BaseModel):
     name: str
     price_eur_monthly: int
     currency: str = "EUR"
+    tax_included: bool = False
     max_stores: int
     check_interval_minutes: int
+    monthly_runs: int
+    video_retention_days: int
     stripe_price_id: str
     features: list[str]
 
@@ -220,7 +223,7 @@ class BillingService:
         return self._gateway
 
     def get_plan_catalog(self) -> list[PlanCatalogItem]:
-        """Return the three commercial ScriptSentinel subscription plans."""
+        """Return the three commercial ScriptSentinel subscription plans (EUR HT)."""
         return [
             PlanCatalogItem(
                 tier=PlanTier.STARTER,
@@ -228,12 +231,14 @@ class BillingService:
                 price_eur_monthly=39,
                 max_stores=PLAN_LIMITS[PlanTier.STARTER][0],
                 check_interval_minutes=PLAN_LIMITS[PlanTier.STARTER][1],
+                monthly_runs=150,
+                video_retention_days=14,
                 stripe_price_id=self._settings.stripe_price_starter,
                 features=[
-                    "1 boutique Shopify surveillée (mobile + desktop)",
-                    "Parcours synthétique toutes les 6 heures + consensus anti-faux-positif",
+                    "1 boutique Shopify surveillée (parcours dual-viewport mobile + desktop)",
+                    "150 runs/mois : vérification toutes les 6 heures + consensus anti-faux-positif",
                     "Détection Checkout Hijacking & inventaire Script Tags Mars 2027",
-                    "Preuve vidéo WebM & alertes Email / Slack",
+                    "Preuve vidéo WebM (rétention 14 jours) & alertes Email / Slack",
                 ],
             ),
             PlanCatalogItem(
@@ -242,12 +247,14 @@ class BillingService:
                 price_eur_monthly=89,
                 max_stores=PLAN_LIMITS[PlanTier.PROFESSIONAL][0],
                 check_interval_minutes=PLAN_LIMITS[PlanTier.PROFESSIONAL][1],
+                monthly_runs=4000,
+                video_retention_days=30,
                 stripe_price_id=self._settings.stripe_price_professional,
                 features=[
-                    "Jusqu'à 5 boutiques Shopify surveillées",
-                    "Parcours synthétique toutes les 1 heure",
+                    "Jusqu'à 5 boutiques Shopify surveillées (parcours dual-viewport mobile + desktop)",
+                    "4 000 runs/mois : vérification toutes les 1 heure",
                     "Diff d'intégrité SHA-256 des scripts tiers & comparateur visuel SSIM",
-                    "Diagnostic IA événementiel + alertes Email & Slack prioritaires",
+                    "Diagnostic IA événementiel, preuve vidéo WebM (30 jours) & alertes Email / Slack",
                 ],
             ),
             PlanCatalogItem(
@@ -256,12 +263,14 @@ class BillingService:
                 price_eur_monthly=229,
                 max_stores=PLAN_LIMITS[PlanTier.AGENCY][0],
                 check_interval_minutes=PLAN_LIMITS[PlanTier.AGENCY][1],
+                monthly_runs=75000,
+                video_retention_days=90,
                 stripe_price_id=self._settings.stripe_price_agency,
                 features=[
                     "Jusqu'à 25 boutiques clientes (vue multi-boutiques Agence)",
-                    "Surveillance haute fréquence toutes les 15 minutes",
+                    "75 000 runs/mois : surveillance haute fréquence toutes les 15 minutes",
                     "Export PDF d'audit de conformité Shopify Mars 2027",
-                    "Diff SHA-256, régression visuelle SSIM, vidéos WebM & webhooks Slack dédiés",
+                    "Preuve vidéo WebM (rétention 90 jours), diff SHA-256, SSIM & webhooks Slack dédiés",
                 ],
             ),
         ]
@@ -313,8 +322,8 @@ class BillingService:
             await session.refresh(tenant)
 
         frontend = self._settings.frontend_url.rstrip("/")
-        resolved_success = success_url or f"{frontend}/dashboard/billing?checkout=success"
-        resolved_cancel = cancel_url or f"{frontend}/dashboard/billing?checkout=canceled"
+        resolved_success = success_url or f"{frontend}/dashboard?checkout=success"
+        resolved_cancel = cancel_url or f"{frontend}/dashboard?checkout=canceled"
 
         checkout_id, checkout_url = await gateway.create_checkout_session(
             customer_id=customer_id,
@@ -343,7 +352,7 @@ class BillingService:
             )
         gateway = self._require_gateway()
         frontend = self._settings.frontend_url.rstrip("/")
-        resolved_return = return_url or f"{frontend}/dashboard/billing"
+        resolved_return = return_url or f"{frontend}/dashboard"
 
         portal_url = await gateway.create_billing_portal_session(
             customer_id=tenant.stripe_customer_id,
