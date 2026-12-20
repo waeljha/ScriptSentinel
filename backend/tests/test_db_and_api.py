@@ -355,11 +355,16 @@ async def api_harness(tmp_path: Path) -> AsyncIterator[dict[str, Any]]:
     ssrf_guard = SSRFGuard(dns_resolver=_public_dns_resolver)
     auditor = StubAuditor(tmp_path / "auditor_artifacts")
     ai_service = AIDiagnosticsService(settings=test_settings)
+
+    async def _readiness_stub(store_url: str) -> dict[str, Any]:
+        return {"store_url": store_url, "status": "test"}
+
     pipeline = AuditPipeline(
         auditor=auditor,  # type: ignore[arg-type]
         storage=storage,
         visual_comparator=VisualComparator(threshold=0.92),
         ai_diagnostics=ai_service,
+        ai_readiness_scanner=_readiness_stub,
     )
 
     app = create_app(settings=test_settings)

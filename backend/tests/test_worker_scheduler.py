@@ -250,12 +250,17 @@ async def test_worker_executes_scheduled_run_with_consensus_and_idempotency(
     )
     stub_auditor = WorkerStubAuditor()
     storage = S3StorageClient(settings=settings, boto_client=FakeBotoS3Client())
+
+    async def _readiness_stub(store_url: str) -> dict[str, str]:
+        return {"store_url": store_url, "status": "test"}
+
     pipeline = AuditPipeline(
         auditor=stub_auditor,  # type: ignore[arg-type]
         storage=storage,
         visual_comparator=VisualComparator(threshold=0.92),
         ai_diagnostics=AIDiagnosticsService(settings=settings),
         notification_service=NotificationService(settings=settings),
+        ai_readiness_scanner=_readiness_stub,
     )
 
     now = datetime.now(UTC)
@@ -307,6 +312,13 @@ async def test_worker_executes_scheduled_run_with_consensus_and_idempotency(
     assert task_result.is_err is False
     assert task_result.return_value["status"] == "healthy"
     assert task_result.return_value["skipped"] is False
+    async with session_factory() as session:
+        persisted_run = await session.get(AuditRun, run_id)
+        assert persisted_run is not None
+        assert persisted_run.ai_readiness_json == {
+            "store_url": "https://scheduled-shop.com/",
+            "status": "test",
+        }
 
     # Scheduled runs MUST require anti-false-positive consensus and delete healthy videos
     assert len(stub_auditor.calls) == 1

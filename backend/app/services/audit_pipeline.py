@@ -14,10 +14,12 @@ from __future__ import annotations
 
 import shutil
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
 import structlog
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,6 +33,7 @@ from app.db.models import (
     Store,
     Tenant,
 )
+from app.scanner.ai_readiness import scan_ai_readiness
 from app.scanner.analyzer import (
     deduplicate_deprecated_script_tags,
     resolve_hijack_target_host,
@@ -48,6 +51,7 @@ from app.scanner.models import (
     ViewportProfile,
     ViewportScanResult,
 )
+from app.scanner.ssrf_guard import SSRFBlockedError
 from app.services.ai_diagnostics import AIDiagnosticsService
 from app.services.notifications import NotificationService
 from app.services.security_diff import (
@@ -116,6 +120,7 @@ class AuditPipeline:
         security_diff_engine: SecurityDiffEngine | None = None,
         ai_diagnostics: AIDiagnosticsService | None = None,
         notification_service: NotificationService | None = None,
+        ai_readiness_scanner: Callable[[str], Awaitable[dict[str, Any]]] | None = None,
     ) -> None:
         self._auditor = auditor
         self._storage = storage
@@ -123,6 +128,7 @@ class AuditPipeline:
         self._security_diff = security_diff_engine or SecurityDiffEngine()
         self._ai_diagnostics = ai_diagnostics or AIDiagnosticsService()
         self._notifications = notification_service or NotificationService()
+        self._ai_readiness_scanner = ai_readiness_scanner or scan_ai_readiness
 
     async def _load_previous_baseline_scripts(
         self,
@@ -225,6 +231,22 @@ class AuditPipeline:
                 store_id=store.id if store is not None else None,
             )
             artifact_dirs = _collect_artifact_dirs(audit_result)
+            if audit_result.status not in {
+                ScanStatus.PASSWORD_PROTECTED,
+                ScanStatus.BOT_CHALLENGE,
+            }:
+                try:
+                    run.ai_readiness_json = await self._ai_readiness_scanner(run.store_url)
+                except (httpx.RequestError, TimeoutError, SSRFBlockedError) as exc:
+                    logger.warning(
+                        "ai_readiness_scan_failed",
+                        run_id=str(run.id),
+                        error=type(exc).__name__,
+                    )
+                    run.ai_readiness_json = {
+                        "status": "unavailable",
+                        "error": type(exc).__name__,
+                    }
         except Exception as exc:
             run.status = ScanStatus.ERROR.value
             run.progress_step = "failed"

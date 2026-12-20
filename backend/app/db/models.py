@@ -242,6 +242,7 @@ class AuditRun(Base):
         Integer, nullable=False, default=0, server_default="0"
     )
     ai_diagnosis: Mapped[dict[str, Any] | None] = mapped_column(JSONBType, nullable=True)
+    ai_readiness_json: Mapped[dict[str, Any] | None] = mapped_column(JSONBType, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     expires_at: Mapped[datetime | None] = mapped_column(
