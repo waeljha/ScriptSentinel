@@ -89,3 +89,30 @@ class ApiKeyCreateResponse(ApiKeyResponse):
     """Returned once upon key creation or rotation with the plaintext API key."""
 
     api_key: str
+
+
+class TenantBrandingUpdateRequest(BaseModel):
+    """Agency white-label branding configuration (HTTPS SSRF-validated logo + hex accent)."""
+
+    brand_logo_url: str | None = Field(default=None, max_length=2048)
+    brand_accent_color: str | None = Field(default=None, max_length=32)
+
+
+TeamInviteRoleLiteral = Literal["member", "viewer"]
+
+
+class TeamMemberInviteRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=320, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    name: str = Field(min_length=2, max_length=200)
+    role: TeamInviteRoleLiteral = "member"
+
+
+class TeamMemberUpdateRequest(BaseModel):
+    role: UserRoleLiteral | None = None
+    is_active: bool | None = None
+
+
+class TeamMemberInviteResponse(BaseModel):
+    member: UserProfileResponse
+    magic_link_sent: bool = True
+    magic_link_preview: str | None = None

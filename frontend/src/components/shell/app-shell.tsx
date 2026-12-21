@@ -231,6 +231,19 @@ export function AppShell({
               Bêta
             </span>
           </Link>
+
+          <Link
+            href="/security"
+            onClick={() => setMobileNavOpen(false)}
+            className={`flex min-h-[40px] items-center gap-2.5 rounded-[13px] border px-3 text-left text-xs font-semibold transition-all ${
+              isSecurityPage
+                ? "ss-nav-active"
+                : "border-transparent text-[#b2c3bc] hover:bg-white/[0.045] hover:text-[#eef5f1]"
+            }`}
+          >
+            <ShieldCheck className="h-4 w-4 shrink-0" />
+            <span className="flex-1">Sécurité &amp; RGPD</span>
+          </Link>
         </nav>
 
         <div className="flex-1" />

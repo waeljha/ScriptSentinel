@@ -21,6 +21,7 @@ import { useApiKey, useAuthSession } from "@/lib/auth-store";
 import { DEMO_STORES } from "@/lib/demo-reports";
 import { getStoredDemoTrial } from "@/lib/device-fingerprint";
 import type { PublicTrialStatus } from "@/lib/types";
+import { useFocusTrap } from "@/lib/use-focus-trap";
 import { normalizeStoreUrlInput } from "@/lib/utils";
 import { useWorkspace } from "./workspace-context";
 
@@ -97,16 +98,11 @@ export function NewAuditModal(): React.ReactElement | null {
     };
   }, [newAuditOpen, newAuditDefaultUrl, isAuthenticated]);
 
-  useEffect(() => {
-    if (!newAuditOpen) return;
-    function onKeyDown(event: KeyboardEvent): void {
-      if (event.key === "Escape" && !submitting) {
-        closeNewAuditModal();
-      }
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [newAuditOpen, submitting, closeNewAuditModal]);
+  const modalRef = useFocusTrap<HTMLDivElement>(
+    newAuditOpen,
+    closeNewAuditModal,
+    !submitting
+  );
 
   if (!newAuditOpen) return null;
 
@@ -170,7 +166,10 @@ export function NewAuditModal(): React.ReactElement | null {
       }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#020708]/75 p-4 backdrop-blur-md"
     >
-      <div className="relative w-[min(460px,100%)] rounded-[22px] border border-[#bde2d8]/20 bg-[linear-gradient(145deg,rgba(19,31,29,0.97),rgba(9,16,18,0.98))] p-6 text-[var(--text)] shadow-[0_24px_90px_rgba(0,0,0,0.62),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-2xl">
+      <div
+        ref={modalRef}
+        className="relative w-[min(460px,100%)] rounded-[22px] border border-[#bde2d8]/20 bg-[linear-gradient(145deg,rgba(19,31,29,0.97),rgba(9,16,18,0.98))] p-6 text-[var(--text)] shadow-[0_24px_90px_rgba(0,0,0,0.62),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-2xl"
+      >
         <button
           type="button"
           onClick={closeNewAuditModal}

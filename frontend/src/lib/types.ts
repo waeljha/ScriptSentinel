@@ -332,6 +332,8 @@ export interface TenantProfile {
   grace_period_ends_at?: string | null;
   alert_email: string | null;
   slack_webhook_url: string | null;
+  brand_logo_url?: string | null;
+  brand_accent_color?: string | null;
   resend_enabled?: boolean;
   is_active: boolean;
   created_at: string;
@@ -383,6 +385,14 @@ export interface ApiKeyCreateResponse extends ApiKeyItem {
   api_key: string;
 }
 
+export type TeamInviteRole = "member" | "viewer";
+
+export interface TeamMemberInviteResponse {
+  member: UserProfile;
+  magic_link_sent: boolean;
+  magic_link_preview: string | null;
+}
+
 export interface StoreItem {
   id: string;
   tenant_id: string;
@@ -397,6 +407,7 @@ export interface StoreItem {
   last_checked_at: string | null;
   last_healthy_at: string | null;
   open_incidents_count: number;
+  latest_run?: RunSummary | null;
   created_at: string;
   updated_at: string;
 }

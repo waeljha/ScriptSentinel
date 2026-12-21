@@ -13,6 +13,8 @@ import {
   RefreshCw,
   Search,
 } from "lucide-react";
+import { AgencyBrandingCard } from "@/components/agency/agency-branding-card";
+import { TeamMembersCard } from "@/components/agency/team-members-card";
 import { generateAuditPdfBlob } from "@/components/pdf/pdf-download-button";
 import { TenantAuthPanel } from "@/components/tenant-auth-panel";
 import { Badge } from "@/components/ui/badge";
@@ -29,7 +31,6 @@ import {
   createStore,
   getMyTenant,
   getStoreRunReport,
-  listStoreRuns,
   listStores,
   triggerStoreAudit,
 } from "@/lib/api";
@@ -55,9 +56,6 @@ export default function AgencyFleetPage(): React.ReactElement {
 
   const [tenant, setTenant] = useState<TenantProfile | null>(null);
   const [stores, setStores] = useState<StoreItem[]>([]);
-  const [latestRunByStore, setLatestRunByStore] = useState<
-    Record<string, RunSummary | undefined>
-  >({});
   const [filter, setFilter] = useState<FleetFilter>("all");
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(false);
@@ -75,22 +73,10 @@ export default function AgencyFleetPage(): React.ReactElement {
     try {
       const [me, storeList] = await Promise.all([
         getMyTenant(key),
-        listStores(key, 100),
+        listStores(key, 100, 0, true),
       ]);
       setTenant(me);
       setStores(storeList.items);
-
-      const latestEntries = await Promise.all(
-        storeList.items.map(async (s) => {
-          try {
-            const runs = await listStoreRuns(key, s.id, 1);
-            return [s.id, runs[0]] as const;
-          } catch {
-            return [s.id, undefined] as const;
-          }
-        })
-      );
-      setLatestRunByStore(Object.fromEntries(latestEntries));
     } catch (err) {
       const msg =
         err instanceof Error
@@ -202,7 +188,7 @@ export default function AgencyFleetPage(): React.ReactElement {
 
   async function handleExportStorePdf(store: StoreItem): Promise<void> {
     setError(null);
-    const latestRun = latestRunByStore[store.id];
+    const latestRun = store.latest_run;
     if (!latestRun) {
       setError(
         `Aucun audit disponible pour ${store.name}. Lancez un premier scan avant d'exporter le PDF.`
@@ -218,7 +204,11 @@ export default function AgencyFleetPage(): React.ReactElement {
         store.id,
         latestRun.id
       );
-      const blob = await generateAuditPdfBlob(fullReport, tenant?.name);
+      const blob = await generateAuditPdfBlob(fullReport, {
+        agencyName: tenant?.name,
+        brandLogoUrl: tenant?.brand_logo_url,
+        brandAccentColor: tenant?.brand_accent_color,
+      });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       const safeDomain = store.domain.replace(/[^a-z0-9.-]/gi, "_");
@@ -244,9 +234,9 @@ export default function AgencyFleetPage(): React.ReactElement {
       {/* Header */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
-          <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.9px] text-[#8b95ad]">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.8px] text-[#9bb0a7]">
             <span className="h-1.5 w-1.5 rounded-full bg-[#57d6a8] shadow-[0_0_9px_rgba(87,214,168,0.8)]" />
-            Flotte Agence <span className="text-[#58637a]">/</span> Supervision
+            Flotte Agence <span className="text-[#9bb0a7]">/</span> Supervision
             multi-boutiques
           </div>
           <div className="mt-2 flex items-center gap-2.5">
@@ -255,7 +245,7 @@ export default function AgencyFleetPage(): React.ReactElement {
               Centre de Contrôle Agence {tenant ? `— ${tenant.name}` : ""}
             </h1>
           </div>
-          <p className="mt-1 text-xs text-[#8790a7]">
+          <p className="mt-1 text-xs text-[#9bb0a7]">
             Supervision multi-boutiques Shopify, conformité Script Tags 1er mars
             2027 et export PDF client co-brandé.
           </p>
@@ -348,12 +338,14 @@ export default function AgencyFleetPage(): React.ReactElement {
             className="flex flex-col gap-2.5 sm:flex-row"
           >
             <Input
+              aria-label="Nom de la boutique cliente"
               placeholder="Nom du client (ex: Cosmétiques Bio Paris)"
               value={clientName}
               onChange={(e) => setClientName(e.target.value)}
               required
             />
             <Input
+              aria-label="URL HTTPS de la boutique cliente"
               placeholder="https://boutique-client.fr"
               value={clientUrl}
               onChange={(e) => setClientUrl(e.target.value)}
@@ -412,7 +404,7 @@ export default function AgencyFleetPage(): React.ReactElement {
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="border-b border-[#a3afd3]/10 text-[9px] font-bold uppercase tracking-wider text-[#6f7991]">
+                  <tr className="border-b border-[#a3afd3]/10 text-xs font-bold uppercase tracking-wider text-[#9bb0a7]">
                     <th className="py-2.5 pr-4">Client &amp; Domaine</th>
                     <th className="px-4 py-2.5">Santé Checkout</th>
                     <th className="px-4 py-2.5">Script Tags 2027</th>
@@ -425,7 +417,7 @@ export default function AgencyFleetPage(): React.ReactElement {
                 <tbody className="divide-y divide-[#a3afd3]/8">
                   {filteredStores.map((store) => {
                     const st = statusLabel(store.last_status);
-                    const latestRun = latestRunByStore[store.id];
+                    const latestRun = store.latest_run;
                     return (
                       <tr
                         key={store.id}
@@ -435,7 +427,7 @@ export default function AgencyFleetPage(): React.ReactElement {
                           <div className="font-semibold text-[#edf0f9]">
                             {store.name}
                           </div>
-                          <div className="text-[11px] text-[#7e899f]">
+                          <div className="text-xs text-[#9bb0a7]">
                             {store.domain}
                           </div>
                         </td>
@@ -516,6 +508,15 @@ export default function AgencyFleetPage(): React.ReactElement {
           )}
         </CardContent>
       </Card>
+      {/* Pack Agence : Co-branding PDF & Gestion équipe */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <AgencyBrandingCard
+          apiKey={apiKey}
+          tenant={tenant}
+          onUpdated={setTenant}
+        />
+        <TeamMembersCard apiKey={apiKey} />
+      </div>
     </div>
   );
 }

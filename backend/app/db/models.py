@@ -141,6 +141,8 @@ class Tenant(Base):
 
     alert_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
     slack_webhook_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    brand_logo_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    brand_accent_color: Mapped[str | None] = mapped_column(String(32), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     created_at: Mapped[datetime] = mapped_column(

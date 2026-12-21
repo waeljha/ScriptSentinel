@@ -603,7 +603,11 @@ export default function CspMonitoringPage(): React.ReactElement {
           </div>
 
           {/* Navigation Tabs */}
-          <div className="ss-glass inline-flex flex-wrap gap-1 rounded-[13px] p-1">
+          <div
+            role="tablist"
+            aria-label="Sections CSP Headless"
+            className="ss-glass inline-flex flex-wrap gap-1 rounded-[13px] p-1"
+          >
             {(
               [
                 ["violations", `Violations & Triage (${overview.total_groups})`],
@@ -620,20 +624,47 @@ export default function CspMonitoringPage(): React.ReactElement {
                 ["github", "GitHub PR Check"],
                 ["coverage", "Couverture observée"],
               ] as const
-            ).map(([tabKey, label]) => (
-              <button
-                key={tabKey}
-                type="button"
-                onClick={() => setActiveTab(tabKey)}
-                className={`rounded-[9px] px-3 py-1.5 text-xs font-semibold transition-all ${
-                  activeTab === tabKey
-                    ? "bg-[#45d6a0]/20 text-[#d5ffea] ring-1 ring-[#83f0bd]/25"
-                    : "text-[#818ba2] hover:text-white"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+            ).map(([tabKey, label], index, tabsList) => {
+              const isSelected = activeTab === tabKey;
+              return (
+                <button
+                  key={tabKey}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  tabIndex={isSelected ? 0 : -1}
+                  onClick={() => setActiveTab(tabKey)}
+                  onKeyDown={(e) => {
+                    let nextIdx: number | null = null;
+                    if (e.key === "ArrowRight") {
+                      nextIdx = (index + 1) % tabsList.length;
+                    } else if (e.key === "ArrowLeft") {
+                      nextIdx = (index - 1 + tabsList.length) % tabsList.length;
+                    } else if (e.key === "Home") {
+                      nextIdx = 0;
+                    } else if (e.key === "End") {
+                      nextIdx = tabsList.length - 1;
+                    }
+                    if (nextIdx !== null) {
+                      e.preventDefault();
+                      setActiveTab(tabsList[nextIdx][0]);
+                      const container = e.currentTarget.parentElement;
+                      const buttons = container?.querySelectorAll<HTMLButtonElement>(
+                        '[role="tab"]'
+                      );
+                      buttons?.[nextIdx]?.focus();
+                    }
+                  }}
+                  className={`rounded-[9px] px-3 py-1.5 text-xs font-semibold transition-all ${
+                    isSelected
+                      ? "bg-[#45d6a0]/20 text-[#d5ffea] ring-1 ring-[#83f0bd]/25"
+                      : "text-[#9bb0a7] hover:text-white"
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
           </div>
 
           {activeTab === "violations" ? (

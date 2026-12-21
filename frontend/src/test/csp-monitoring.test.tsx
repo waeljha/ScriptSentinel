@@ -369,7 +369,7 @@ describe("CSP Monitoring Workspace (/csp)", () => {
         pr_markdown: "## Patch CSP minimal proposé",
       });
 
-    fireEvent.click(screen.getByRole("button", { name: /Patch CSP & Prod/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /Patch CSP & Prod/i }));
     expect(
       screen.getByText(/Patch CSP minimal prêt pour Pull Request/i)
     ).toBeInTheDocument();
@@ -386,24 +386,24 @@ describe("CSP Monitoring Workspace (/csp)", () => {
 
     // Collector & direct deploy snippets tab
     fireEvent.click(
-      screen.getByRole("button", { name: /Collecteur & Déploiement/i })
+      screen.getByRole("tab", { name: /Collecteur & Déploiement/i })
     );
     expect(
       screen.getByText(
         "https://api.scriptsentinel.io/api/v1/csp/collect/csp_in_demo123"
       )
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Cloudflare" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Vercel" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Netlify" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Cloudflare" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Vercel" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Netlify" })).toBeInTheDocument();
 
     // Team alerts tab
-    fireEvent.click(screen.getByRole("button", { name: /Alertes Équipe/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /Alertes Équipe/i }));
     expect(screen.getByText("Teams SecOps")).toBeInTheDocument();
     expect(screen.getByText(/Nouvelle violation CSP détectée/)).toBeInTheDocument();
 
     // GitHub PR check tab
-    fireEvent.click(screen.getByRole("button", { name: /GitHub PR Check/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /GitHub PR Check/i }));
     fireEvent.click(
       screen.getByRole("button", { name: /Analyser le diff CSP/i })
     );
@@ -416,7 +416,7 @@ describe("CSP Monitoring Workspace (/csp)", () => {
 
     // Coverage tab with honest disclaimer
     fireEvent.click(
-      screen.getByRole("button", { name: /Couverture observée/i })
+      screen.getByRole("tab", { name: /Couverture observée/i })
     );
     expect(
       screen.getByText(/ne constituent pas un inventaire exhaustif/i)

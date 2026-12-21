@@ -27,8 +27,12 @@ import type {
   SignedArtifactUrl,
   StoreItem,
   StoreListResponse,
+  TeamInviteRole,
+  TeamMemberInviteResponse,
   TenantCreateResponse,
   TenantProfile,
+  UserProfile,
+  UserRole,
 } from "./types";
 import { getStoredApiKey } from "./auth-store";
 import { recordStoredDemoTrial } from "./device-fingerprint";
@@ -343,16 +347,84 @@ export async function getMyTenant(
   return requestJson<TenantProfile>("/api/v1/tenants/me", { apiKey });
 }
 
+export async function updateTenantBranding(
+  payload: {
+    brand_logo_url?: string | null;
+    brand_accent_color?: string | null;
+  },
+  apiKey?: string | null
+): Promise<TenantProfile> {
+  return requestJson<TenantProfile>("/api/v1/tenants/branding", {
+    method: "PATCH",
+    apiKey,
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function listTeamMembers(
+  apiKey?: string | null
+): Promise<UserProfile[]> {
+  return requestJson<UserProfile[]>("/api/v1/tenants/members", { apiKey });
+}
+
+export async function inviteTeamMember(
+  payload: {
+    name: string;
+    email: string;
+    role: TeamInviteRole;
+  },
+  apiKey?: string | null
+): Promise<TeamMemberInviteResponse> {
+  return requestJson<TeamMemberInviteResponse>(
+    "/api/v1/tenants/members/invite",
+    {
+      method: "POST",
+      apiKey,
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function updateTeamMember(
+  userId: string,
+  payload: { role?: UserRole; is_active?: boolean },
+  apiKey?: string | null
+): Promise<UserProfile> {
+  return requestJson<UserProfile>(
+    `/api/v1/tenants/members/${encodeURIComponent(userId)}`,
+    {
+      method: "PATCH",
+      apiKey,
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function deactivateTeamMember(
+  userId: string,
+  apiKey?: string | null
+): Promise<void> {
+  return requestJson<void>(
+    `/api/v1/tenants/members/${encodeURIComponent(userId)}`,
+    {
+      method: "DELETE",
+      apiKey,
+    }
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Monitored Stores CRUD & Runs/Incidents
 // ---------------------------------------------------------------------------
 export async function listStores(
   apiKey?: string | null,
   limit = 100,
-  offset = 0
+  offset = 0,
+  includeLatestRun = false
 ): Promise<StoreListResponse> {
+  const latestParam = includeLatestRun ? "&include_latest_run=true" : "";
   return requestJson<StoreListResponse>(
-    `/api/v1/stores?limit=${limit}&offset=${offset}`,
+    `/api/v1/stores?limit=${limit}&offset=${offset}${latestParam}`,
     { apiKey }
   );
 }

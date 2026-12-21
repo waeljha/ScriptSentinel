@@ -24,6 +24,7 @@ from app.api.routes.csp_collector import router as csp_collector_router
 from app.api.routes.health import router as health_router
 from app.api.routes.public_audit import router as public_audit_router
 from app.api.routes.stores import router as stores_router
+from app.api.routes.team import router as team_router
 from app.api.routes.tenants import router as tenants_router
 from app.config import Settings, get_settings
 from app.db.models import AuditRun
@@ -190,6 +191,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(artifacts_router)
     application.include_router(public_audit_router)
     application.include_router(tenants_router)
+    application.include_router(team_router)
     application.include_router(stores_router)
     application.include_router(csp_router)
     application.include_router(csp_collector_router)

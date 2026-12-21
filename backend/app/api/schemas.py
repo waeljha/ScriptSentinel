@@ -50,6 +50,8 @@ class TenantResponse(BaseModel):
     grace_period_ends_at: datetime | None = None
     alert_email: str | None = None
     slack_webhook_url: str | None = None
+    brand_logo_url: str | None = None
+    brand_accent_color: str | None = None
     resend_enabled: bool = False
     is_active: bool
     created_at: datetime
@@ -307,31 +309,6 @@ class StoreUpdateRequest(BaseModel):
     slack_webhook_url: str | None = Field(default=None, max_length=2048)
 
 
-class StoreResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: uuid.UUID
-    tenant_id: uuid.UUID
-    name: str
-    url: str
-    domain: str
-    is_active: bool
-    check_interval_minutes: int
-    alert_email: str | None = None
-    slack_webhook_url: str | None = None
-    last_status: str | None = None
-    last_checked_at: datetime | None = None
-    last_healthy_at: datetime | None = None
-    open_incidents_count: int = 0
-    created_at: datetime
-    updated_at: datetime
-
-
-class StoreListResponse(BaseModel):
-    items: list[StoreResponse]
-    total: int
-
-
 class RunSummaryResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -357,6 +334,32 @@ class RunSummaryResponse(BaseModel):
     started_at: datetime
     finished_at: datetime | None = None
     created_at: datetime
+
+
+class StoreResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    name: str
+    url: str
+    domain: str
+    is_active: bool
+    check_interval_minutes: int
+    alert_email: str | None = None
+    slack_webhook_url: str | None = None
+    last_status: str | None = None
+    last_checked_at: datetime | None = None
+    last_healthy_at: datetime | None = None
+    open_incidents_count: int = 0
+    latest_run: RunSummaryResponse | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class StoreListResponse(BaseModel):
+    items: list[StoreResponse]
+    total: int
 
 
 class StoreAuditTriggerRequest(BaseModel):
@@ -428,6 +431,11 @@ from app.api.auth_schemas import (  # noqa: F401
     AuthMagicLinkResponse,
     AuthMagicLinkVerifyRequest,
     AuthRegisterRequest,
+    TeamInviteRoleLiteral,
+    TeamMemberInviteRequest,
+    TeamMemberInviteResponse,
+    TeamMemberUpdateRequest,
+    TenantBrandingUpdateRequest,
     UserProfileResponse,
     UserRoleLiteral,
 )

@@ -101,7 +101,10 @@ const SAMPLE_REPORT: PublicAuditReport = {
 
 describe("Agency PDF Exporter (@react-pdf/renderer)", () => {
   it("generates a non-empty PDF binary blob for a client store report", async () => {
-    const blob = await generateAuditPdfBlob(SAMPLE_REPORT, "Agence Horizon");
+    const blob = await generateAuditPdfBlob(SAMPLE_REPORT, {
+      agencyName: "Agence Horizon",
+      brandAccentColor: "#2563eb",
+    });
     expect(blob).toBeInstanceOf(Blob);
     expect(blob.size).toBeGreaterThan(500);
   }, 45000);

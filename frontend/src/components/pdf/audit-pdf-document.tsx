@@ -1,6 +1,7 @@
 import React from "react";
 import {
   Document,
+  Image,
   Page,
   StyleSheet,
   Text,
@@ -33,6 +34,16 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+  },
+  brandLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  brandLogo: {
+    width: 28,
+    height: 28,
+    objectFit: "contain",
   },
   brandTitle: {
     fontSize: 18,
@@ -134,13 +145,27 @@ const styles = StyleSheet.create({
   },
 });
 
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
 export function AuditPdfDocument({
   report,
   agencyName,
+  brandLogoUrl,
+  brandAccentColor,
 }: {
   report: PublicAuditReport;
   agencyName?: string;
+  brandLogoUrl?: string | null;
+  brandAccentColor?: string | null;
 }): React.ReactElement {
+  const accentColor =
+    brandAccentColor && HEX_COLOR_RE.test(brandAccentColor.trim())
+      ? brandAccentColor.trim()
+      : "#0f172a";
+  const safeLogoUrl =
+    brandLogoUrl && brandLogoUrl.trim().toLowerCase().startsWith("https://")
+      ? brandLogoUrl.trim()
+      : null;
   const statusInfo = statusLabel(report.status);
   const thirdPartyScripts = report.scripts.filter(
     (s) => s.is_third_party && !isNativeShopifyDomain(s.hostname || s.url)
@@ -157,11 +182,17 @@ export function AuditPdfDocument({
       author={agencyName || "ScriptSentinel"}
     >
       <Page size="A4" style={styles.page}>
-        <View style={styles.header}>
+        <View style={[styles.header, { borderBottomColor: accentColor }]}>
           <View style={styles.brandRow}>
-            <Text style={styles.brandTitle}>
-              ScriptSentinel {agencyName ? `× ${agencyName}` : "— Rapport d'Audit Shopify"}
-            </Text>
+            <View style={styles.brandLeft}>
+              {safeLogoUrl ? (
+                <Image src={safeLogoUrl} style={styles.brandLogo} />
+              ) : null}
+              <Text style={[styles.brandTitle, { color: accentColor }]}>
+                ScriptSentinel{" "}
+                {agencyName ? `× ${agencyName}` : "— Rapport d'Audit Shopify"}
+              </Text>
+            </View>
             <Text style={styles.badge}>{statusInfo.label.toUpperCase()}</Text>
           </View>
           <Text style={styles.subtitle}>
@@ -205,6 +236,13 @@ export function AuditPdfDocument({
               1. Diagnostic Exécutif & Plan de Remédiation
             </Text>
             <View style={styles.cardBox}>
+              {report.ai_diagnosis.overall_assessment ? (
+                <Text style={[styles.bold, { marginBottom: 4 }]}>
+                  Évaluation : {report.ai_diagnosis.overall_assessment.verdict} (Risque{" "}
+                  {report.ai_diagnosis.overall_assessment.risk_score}/10 — Urgence :{" "}
+                  {report.ai_diagnosis.overall_assessment.urgency})
+                </Text>
+              ) : null}
               <Text style={styles.bold}>Résumé :</Text>
               <Text>{report.ai_diagnosis.executive_summary}</Text>
               <Text style={[styles.bold, { marginTop: 6 }]}>Impact Métier :</Text>

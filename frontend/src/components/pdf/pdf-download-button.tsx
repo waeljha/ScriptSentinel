@@ -5,17 +5,29 @@ import { FileDown } from "lucide-react";
 import type { PublicAuditReport } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 
+export interface PdfBrandingOptions {
+  agencyName?: string;
+  brandLogoUrl?: string | null;
+  brandAccentColor?: string | null;
+}
+
 export async function generateAuditPdfBlob(
   report: PublicAuditReport,
-  agencyName?: string
+  agencyNameOrOptions?: string | PdfBrandingOptions
 ): Promise<Blob> {
+  const options: PdfBrandingOptions =
+    typeof agencyNameOrOptions === "string"
+      ? { agencyName: agencyNameOrOptions }
+      : agencyNameOrOptions ?? {};
   const [{ pdf }, { AuditPdfDocument }] = await Promise.all([
     import("@react-pdf/renderer"),
     import("./audit-pdf-document"),
   ]);
   const docElement = React.createElement(AuditPdfDocument, {
     report,
-    agencyName,
+    agencyName: options.agencyName,
+    brandLogoUrl: options.brandLogoUrl,
+    brandAccentColor: options.brandAccentColor,
   });
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return pdf(docElement as any).toBlob();
@@ -24,12 +36,16 @@ export async function generateAuditPdfBlob(
 export function PdfDownloadButton({
   report,
   agencyName,
+  brandLogoUrl,
+  brandAccentColor,
   size = "md",
   variant = "outline",
   label = "Exporter PDF",
 }: {
   report: PublicAuditReport;
   agencyName?: string;
+  brandLogoUrl?: string | null;
+  brandAccentColor?: string | null;
   size?: "sm" | "md" | "lg";
   variant?: "primary" | "secondary" | "outline";
   label?: string;
@@ -41,7 +57,11 @@ export function PdfDownloadButton({
     setGenerating(true);
     setError(null);
     try {
-      const blob = await generateAuditPdfBlob(report, agencyName);
+      const blob = await generateAuditPdfBlob(report, {
+        agencyName,
+        brandLogoUrl,
+        brandAccentColor,
+      });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       const safeDomain = report.store_domain.replace(/[^a-z0-9.-]/gi, "_");

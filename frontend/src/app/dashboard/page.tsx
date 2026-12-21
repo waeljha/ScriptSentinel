@@ -540,24 +540,28 @@ export default function ClientDashboardPage(): React.ReactElement {
             <CardContent>
               <form onSubmit={handleCreateStore} className="space-y-2.5">
                 <Input
+                  aria-label="Nom de la boutique Shopify"
                   placeholder="Nom (ex: Boutique France)"
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   required
                 />
                 <Input
+                  aria-label="URL HTTPS de la boutique Shopify"
                   placeholder="https://ma-boutique.com"
                   value={newUrl}
                   onChange={(e) => setNewUrl(e.target.value)}
                   required
                 />
                 <Input
+                  aria-label="Email d'alerte dédié (optionnel)"
                   type="email"
                   placeholder="Email d'alerte dédié (optionnel)"
                   value={newAlertEmail}
                   onChange={(e) => setNewAlertEmail(e.target.value)}
                 />
                 <Input
+                  aria-label="Webhook Slack HTTPS (optionnel)"
                   placeholder="Webhook Slack HTTPS (optionnel)"
                   value={newSlackUrl}
                   onChange={(e) => setNewSlackUrl(e.target.value)}
@@ -624,6 +628,7 @@ export default function ClientDashboardPage(): React.ReactElement {
 
           <div id="alertes">
             <AlertsStatusCard
+              apiKey={apiKey}
               tenant={tenant}
               selectedStore={selectedStore}
               incidents={incidents}
@@ -738,7 +743,7 @@ export default function ClientDashboardPage(): React.ReactElement {
                     <div className="overflow-x-auto">
                       <table className="w-full text-left text-xs">
                         <thead>
-                          <tr className="border-b border-[#a3afd3]/10 text-[9px] font-bold uppercase tracking-wider text-[#6f7991]">
+                          <tr className="border-b border-[#a3afd3]/10 text-xs font-bold uppercase tracking-wider text-[#9bb0a7]">
                             <th className="py-2.5 pr-3">Date</th>
                             <th className="px-3 py-2.5">Statut</th>
                             <th className="px-3 py-2.5">Tags 2027</th>
@@ -783,7 +788,7 @@ export default function ClientDashboardPage(): React.ReactElement {
                                         Preuve .webm
                                       </Button>
                                     ) : (
-                                      <span className="text-[10px] text-[#68728b]">
+                                      <span className="text-xs text-[#9bb0a7]">
                                         Purge saine
                                       </span>
                                     )}

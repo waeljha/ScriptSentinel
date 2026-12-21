@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { getSignedArtifactUrl } from "@/lib/api";
 import type { RunSummary } from "@/lib/types";
+import { useFocusTrap } from "@/lib/use-focus-trap";
 import { formatDateTime, statusLabel } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -76,6 +77,7 @@ export function EvidenceVideoModal({
   }, [apiKey, storeId, run.id, viewport]);
 
   const st = statusLabel(run.status);
+  const dialogRef = useFocusTrap<HTMLDivElement>(true, onClose, true);
 
   return (
     <div
@@ -87,7 +89,10 @@ export function EvidenceVideoModal({
       }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#04050a]/75 p-4 backdrop-blur-md"
     >
-      <div className="w-full max-w-3xl overflow-hidden rounded-[22px] border border-[#c3ccef]/20 bg-[#121521]/95 text-[#f2f4fb] shadow-[0_25px_90px_rgba(0,0,0,0.65)] backdrop-blur-2xl">
+      <div
+        ref={dialogRef}
+        className="w-full max-w-3xl overflow-hidden rounded-[22px] border border-[#c3ccef]/20 bg-[#121521]/95 text-[#f2f4fb] shadow-[0_25px_90px_rgba(0,0,0,0.65)] backdrop-blur-2xl"
+      >
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] px-6 py-4">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -97,7 +102,7 @@ export function EvidenceVideoModal({
               </h3>
               <Badge tone={st.tone}>{st.label}</Badge>
             </div>
-            <p className="text-xs text-[#7e899f]">
+            <p className="text-xs text-[#9bb0a7]">
               Run du {formatDateTime(run.started_at)} • URL signée privée (TTL{" "}
               {Math.round(expiresIn / 60)} min)
             </p>
@@ -121,7 +126,7 @@ export function EvidenceVideoModal({
                 className={`inline-flex items-center gap-1.5 rounded-[9px] px-3 py-1 text-xs font-semibold transition-all ${
                   viewport === "mobile"
                     ? "bg-gradient-to-r from-[#9274ff]/30 to-[#5b6ffa]/20 text-[#e8e4ff]"
-                    : "text-[#79839b] hover:text-white"
+                    : "text-[#9bb0a7] hover:text-white"
                 }`}
               >
                 <Smartphone className="h-3.5 w-3.5" />
@@ -133,7 +138,7 @@ export function EvidenceVideoModal({
                 className={`inline-flex items-center gap-1.5 rounded-[9px] px-3 py-1 text-xs font-semibold transition-all ${
                   viewport === "desktop"
                     ? "bg-gradient-to-r from-[#9274ff]/30 to-[#5b6ffa]/20 text-[#e8e4ff]"
-                    : "text-[#79839b] hover:text-white"
+                    : "text-[#9bb0a7] hover:text-white"
                 }`}
               >
                 <Monitor className="h-3.5 w-3.5" />

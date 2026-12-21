@@ -87,11 +87,21 @@ async def _open_incidents_count(session: AsyncSession, store_id: uuid.UUID) -> i
     return int((await session.execute(stmt)).scalar_one() or 0)
 
 
+def _serialize_run_summary(run: AuditRun) -> RunSummaryResponse:
+    return RunSummaryResponse.model_validate(run).model_copy(
+        update={
+            "has_video_mobile": bool(run.video_mobile_key),
+            "has_video_desktop": bool(run.video_desktop_key),
+        }
+    )
+
+
 def _serialize_store(
     store: Store,
     *,
     settings: Settings,
     open_incidents_count: int = 0,
+    latest_run: AuditRun | None = None,
 ) -> StoreResponse:
     resp = StoreResponse.model_validate(store).model_copy(
         update={
@@ -99,6 +109,7 @@ def _serialize_store(
             "slack_webhook_url": mask_optional_webhook(
                 store.slack_webhook_url, secret_key=settings.secret_key
             ),
+            "latest_run": _serialize_run_summary(latest_run) if latest_run is not None else None,
         }
     )
     return resp
@@ -234,8 +245,9 @@ async def list_stores(
     settings: Annotated[Settings, Depends(get_settings)],
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
+    include_latest_run: Annotated[bool, Query()] = False,
 ) -> StoreListResponse:
-    """List all Shopify stores owned by the authenticated tenant."""
+    """List all Shopify stores owned by the authenticated tenant (optional single-query latest_run)."""
     total = int(
         (
             await session.execute(
@@ -261,6 +273,7 @@ async def list_stores(
 
     store_ids = [s.id for s in stores]
     open_counts: dict[uuid.UUID, int] = {}
+    latest_runs_by_store: dict[uuid.UUID, AuditRun] = {}
     if store_ids:
         count_rows = (
             await session.execute(
@@ -274,11 +287,42 @@ async def list_stores(
         ).all()
         open_counts = {row[0]: int(row[1]) for row in count_rows if row[0] is not None}
 
+        if include_latest_run:
+            ranked_subq = (
+                select(
+                    AuditRun.id.label("run_id"),
+                    func.row_number()
+                    .over(
+                        partition_by=AuditRun.store_id,
+                        order_by=[AuditRun.created_at.desc(), AuditRun.id.desc()],
+                    )
+                    .label("rn"),
+                )
+                .where(AuditRun.store_id.in_(store_ids))
+                .subquery()
+            )
+            latest_runs = (
+                (
+                    await session.execute(
+                        select(AuditRun).join(
+                            ranked_subq,
+                            (AuditRun.id == ranked_subq.c.run_id) & (ranked_subq.c.rn == 1),
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            latest_runs_by_store = {
+                run.store_id: run for run in latest_runs if run.store_id is not None
+            }
+
     items = [
         _serialize_store(
             store,
             settings=settings,
             open_incidents_count=open_counts.get(store.id, 0),
+            latest_run=latest_runs_by_store.get(store.id),
         )
         for store in stores
     ]

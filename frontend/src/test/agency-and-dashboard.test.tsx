@@ -11,6 +11,8 @@ describe("Agency Multi-Store Fleet View", () => {
     vi.restoreAllMocks();
     setStoredApiKey("ss_live_agency_test_key");
     vi.spyOn(api, "listApiKeys").mockResolvedValue([]);
+    vi.spyOn(api, "listTeamMembers").mockResolvedValue([]);
+    vi.spyOn(api, "listAlertDestinations").mockResolvedValue([]);
   });
 
   it("renders multi-store fleet, filters by incident status, and searches by client domain", async () => {
@@ -63,44 +65,47 @@ describe("Agency Multi-Store Fleet View", () => {
           last_checked_at: "2026-12-14T18:05:00Z",
           last_healthy_at: null,
           open_incidents_count: 2,
+          latest_run: {
+            id: "run-latest",
+            store_id: "store-alert",
+            public_token: "tok_agency_1",
+            trigger: "scheduled",
+            status: "incident_detected",
+            store_url: "https://luxe-hijack.fr/",
+            store_domain: "luxe-hijack.fr",
+            duration_ms: 1900,
+            checkout_hijack_detected: true,
+            duplicate_jquery_detected: false,
+            deprecated_script_tags_count: 3,
+            broken_scripts_count: 0,
+            js_errors_count: 0,
+            incidents_count: 2,
+            mobile_ssim_score: 0.88,
+            desktop_ssim_score: 0.99,
+            visual_anomaly_detected: true,
+            started_at: "2026-12-14T18:05:00Z",
+            finished_at: "2026-12-14T18:05:02Z",
+            created_at: "2026-12-14T18:05:00Z",
+          },
           created_at: "2026-12-14T10:00:00Z",
           updated_at: "2026-12-14T18:05:00Z",
         },
       ],
     });
 
-    vi.spyOn(api, "listStoreRuns").mockResolvedValue([
-      {
-        id: "run-latest",
-        store_id: "store-alert",
-        public_token: "tok_agency_1",
-        trigger: "scheduled",
-        status: "incident_detected",
-        store_url: "https://luxe-hijack.fr/",
-        store_domain: "luxe-hijack.fr",
-        duration_ms: 1900,
-        checkout_hijack_detected: true,
-        duplicate_jquery_detected: false,
-        deprecated_script_tags_count: 3,
-        broken_scripts_count: 0,
-        js_errors_count: 0,
-        incidents_count: 2,
-        mobile_ssim_score: 0.88,
-        desktop_ssim_score: 0.99,
-        visual_anomaly_detected: true,
-        started_at: "2026-12-14T18:05:00Z",
-        finished_at: "2026-12-14T18:05:02Z",
-        created_at: "2026-12-14T18:05:00Z",
-      },
-    ]);
+    const listRunsSpy = vi.spyOn(api, "listStoreRuns").mockResolvedValue([]);
 
     render(<AgencyFleetPage />);
 
     await waitFor(() => {
-      expect(screen.getByText(/Agence Étoile/)).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { name: /Agence Étoile/ })
+      ).toBeInTheDocument();
       expect(screen.getByText("Client Sain Bio")).toBeInTheDocument();
       expect(screen.getByText("Client Luxe Hijack")).toBeInTheDocument();
+      expect(screen.getByText("3 tag(s) 2027")).toBeInTheDocument();
     });
+    expect(listRunsSpy).not.toHaveBeenCalled();
 
     // Filter to Incidents only
     fireEvent.click(screen.getByRole("button", { name: /Incidents \(1\)/i }));

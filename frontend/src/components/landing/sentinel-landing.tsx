@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -21,6 +21,7 @@ import { RecentAuditsStrip } from "@/components/recent-audits-strip";
 import { useWorkspace } from "@/components/shell/workspace-context";
 import { authLogin, authRequestMagicLink } from "@/lib/api";
 import { setAuthSession, useApiKey, useAuthSession } from "@/lib/auth-store";
+import { useFocusTrap } from "@/lib/use-focus-trap";
 
 const PLANS = [
   {
@@ -84,14 +85,11 @@ export function SentinelLanding(): React.ReactElement {
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loginInfo, setLoginInfo] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!loginOpen) return;
-    function onKeyDown(e: KeyboardEvent): void {
-      if (e.key === "Escape") setLoginOpen(false);
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [loginOpen]);
+  const loginDialogRef = useFocusTrap<HTMLDivElement>(
+    loginOpen,
+    () => setLoginOpen(false),
+    !loginLoading
+  );
 
   function handleTiltMove(event: React.PointerEvent<HTMLDivElement>): void {
     const el = tiltRef.current;
@@ -944,7 +942,7 @@ export function SentinelLanding(): React.ReactElement {
           </span>
           <nav
             aria-label="Pied de page"
-            className="flex flex-wrap gap-5 text-[11px] text-[#82928a]"
+            className="flex flex-wrap gap-5 text-xs text-[#9bb0a7]"
           >
             <a href="#fonctionnalites" className="hover:text-[#d7eee1]">
               Fonctionnalités
@@ -955,6 +953,9 @@ export function SentinelLanding(): React.ReactElement {
             <a href="#questions" className="hover:text-[#d7eee1]">
               Questions
             </a>
+            <Link href="/security" className="hover:text-[#d7eee1]">
+              Sécurité &amp; RGPD
+            </Link>
             <Link href="/dashboard" className="hover:text-[#d7eee1]">
               Espace client
             </Link>
@@ -973,7 +974,10 @@ export function SentinelLanding(): React.ReactElement {
           }}
           className="fixed inset-0 z-50 grid place-items-center bg-[#020708]/75 p-5 backdrop-blur-md"
         >
-          <div className="relative w-[min(410px,100%)] rounded-[22px] border border-[#bde2d8]/20 bg-[linear-gradient(145deg,rgba(19,31,29,0.97),rgba(9,16,18,0.98))] p-6 shadow-[0_24px_90px_rgba(0,0,0,0.6)]">
+          <div
+            ref={loginDialogRef}
+            className="relative w-[min(410px,100%)] rounded-[22px] border border-[#bde2d8]/20 bg-[linear-gradient(145deg,rgba(19,31,29,0.97),rgba(9,16,18,0.98))] p-6 shadow-[0_24px_90px_rgba(0,0,0,0.6)]"
+          >
             <button
               type="button"
               onClick={() => setLoginOpen(false)}
