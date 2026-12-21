@@ -412,3 +412,30 @@ class BillingWebhookResponse(BaseModel):
     event_type: str
     handled: bool
     duplicate: bool = False
+
+
+# ---------------------------------------------------------------------------
+# Cookie-Session Auth & Scoped API Keys (Phase 2)
+# ---------------------------------------------------------------------------
+from app.api.auth_schemas import (  # noqa: F401
+    ApiKeyCreateRequest,
+    ApiKeyCreateResponse,
+    ApiKeyResponse,
+    ApiKeyScopeLiteral,
+    AuthLoginRequest,
+    AuthLogoutResponse,
+    AuthMagicLinkRequest,
+    AuthMagicLinkResponse,
+    AuthMagicLinkVerifyRequest,
+    AuthRegisterRequest,
+    UserProfileResponse,
+    UserRoleLiteral,
+)
+
+
+class AuthSessionResponse(BaseModel):
+    """Confirmed authenticated session returned by /auth/register, /auth/login, /auth/me."""
+
+    authenticated: bool = True
+    user: UserProfileResponse | None = None
+    tenant: TenantResponse

@@ -12,6 +12,7 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
+from app.api.crypto import encrypt_optional_webhook, mask_optional_webhook
 from app.api.deps import (
     db_session_dep,
     get_audit_pipeline,
@@ -84,6 +85,23 @@ async def _open_incidents_count(session: AsyncSession, store_id: uuid.UUID) -> i
         Incident.status == IncidentStatus.OPEN.value,
     )
     return int((await session.execute(stmt)).scalar_one() or 0)
+
+
+def _serialize_store(
+    store: Store,
+    *,
+    settings: Settings,
+    open_incidents_count: int = 0,
+) -> StoreResponse:
+    resp = StoreResponse.model_validate(store).model_copy(
+        update={
+            "open_incidents_count": open_incidents_count,
+            "slack_webhook_url": mask_optional_webhook(
+                store.slack_webhook_url, secret_key=settings.secret_key
+            ),
+        }
+    )
+    return resp
 
 
 def _clamp_interval_for_tenant(requested: int | None, tenant: Tenant) -> int:
@@ -173,9 +191,12 @@ async def create_store(
 
     # 2. Strict anti-SSRF validation on store URL and optional Slack webhook URL
     validated = await ssrf_guard.validate_url(payload.url)
-    validated_slack: str | None = None
+    encrypted_slack: str | None = None
     if payload.slack_webhook_url:
         validated_slack = (await ssrf_guard.validate_url(payload.slack_webhook_url)).normalized_url
+        encrypted_slack = encrypt_optional_webhook(
+            validated_slack, secret_key=settings.secret_key
+        )
 
     # 3. Prevent duplicate domain per tenant
     duplicate = (
@@ -196,22 +217,21 @@ async def create_store(
         domain=validated.hostname,
         check_interval_minutes=_clamp_interval_for_tenant(payload.check_interval_minutes, tenant),
         alert_email=payload.alert_email.strip().lower() if payload.alert_email else None,
-        slack_webhook_url=validated_slack,
+        slack_webhook_url=encrypted_slack,
     )
     ensure_store_csp_token(store, settings=settings)
     session.add(store)
     await session.commit()
     await session.refresh(store)
 
-    resp = StoreResponse.model_validate(store)
-    resp.open_incidents_count = 0
-    return resp
+    return _serialize_store(store, settings=settings, open_incidents_count=0)
 
 
 @router.get("", response_model=StoreListResponse)
 async def list_stores(
     tenant: Annotated[Tenant, Depends(get_current_tenant)],
     session: Annotated[AsyncSession, Depends(db_session_dep)],
+    settings: Annotated[Settings, Depends(get_settings)],
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> StoreListResponse:
@@ -254,11 +274,14 @@ async def list_stores(
         ).all()
         open_counts = {row[0]: int(row[1]) for row in count_rows if row[0] is not None}
 
-    items: list[StoreResponse] = []
-    for store in stores:
-        item = StoreResponse.model_validate(store)
-        item.open_incidents_count = open_counts.get(store.id, 0)
-        items.append(item)
+    items = [
+        _serialize_store(
+            store,
+            settings=settings,
+            open_incidents_count=open_counts.get(store.id, 0),
+        )
+        for store in stores
+    ]
 
     return StoreListResponse(items=items, total=total)
 
@@ -268,12 +291,15 @@ async def get_store(
     store_id: uuid.UUID,
     tenant: Annotated[Tenant, Depends(get_current_tenant)],
     session: Annotated[AsyncSession, Depends(db_session_dep)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> StoreResponse:
     """Fetch details for a single monitored store."""
     store = await _get_owned_store(session, store_id=store_id, tenant_id=tenant.id)
-    resp = StoreResponse.model_validate(store)
-    resp.open_incidents_count = await _open_incidents_count(session, store.id)
-    return resp
+    return _serialize_store(
+        store,
+        settings=settings,
+        open_incidents_count=await _open_incidents_count(session, store.id),
+    )
 
 
 @router.patch("/{store_id}", response_model=StoreResponse)
@@ -283,6 +309,7 @@ async def update_store(
     tenant: Annotated[Tenant, Depends(get_current_tenant)],
     session: Annotated[AsyncSession, Depends(db_session_dep)],
     ssrf_guard: Annotated[SSRFGuard, Depends(get_ssrf_guard)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> StoreResponse:
     """Update monitored store settings (re-validates URLs via SSRFGuard)."""
     store = await _get_owned_store(session, store_id=store_id, tenant_id=tenant.id)
@@ -325,17 +352,22 @@ async def update_store(
         if payload.slack_webhook_url == "":
             store.slack_webhook_url = None
         else:
-            store.slack_webhook_url = (
+            validated_slack = (
                 await ssrf_guard.validate_url(payload.slack_webhook_url)
             ).normalized_url
+            store.slack_webhook_url = encrypt_optional_webhook(
+                validated_slack, secret_key=settings.secret_key
+            )
 
     store.updated_at = datetime.now(UTC)
     await session.commit()
     await session.refresh(store)
 
-    resp = StoreResponse.model_validate(store)
-    resp.open_incidents_count = await _open_incidents_count(session, store.id)
-    return resp
+    return _serialize_store(
+        store,
+        settings=settings,
+        open_incidents_count=await _open_incidents_count(session, store.id),
+    )
 
 
 @router.delete("/{store_id}", status_code=status.HTTP_204_NO_CONTENT)

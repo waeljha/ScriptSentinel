@@ -10,6 +10,7 @@ describe("Agency Multi-Store Fleet View", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     setStoredApiKey("ss_live_agency_test_key");
+    vi.spyOn(api, "listApiKeys").mockResolvedValue([]);
   });
 
   it("renders multi-store fleet, filters by incident status, and searches by client domain", async () => {
@@ -224,6 +225,175 @@ describe("Agency Multi-Store Fleet View", () => {
         "inc-open-1",
         "resolved"
       );
+    });
+  });
+
+  it("distinguishes normal, bot_challenge, and incident runs, opens signed WebM proof, and shows Resend/Slack & grace banner", async () => {
+    vi.spyOn(api, "getMyTenant").mockResolvedValue({
+      id: "t-client",
+      name: "Maison Lumière",
+      email: "ops@maison-lumiere.fr",
+      api_key_prefix: "ss_live_client_",
+      plan: "professional",
+      max_stores: 5,
+      check_interval_minutes: 60,
+      subscription_status: "past_due",
+      alert_email: "ops@maison-lumiere.fr",
+      slack_webhook_url: "https://hooks.slack.com/services/T0/B0/XX",
+      resend_enabled: true,
+      is_active: true,
+      created_at: "2026-12-14T10:00:00Z",
+    });
+    vi.spyOn(api, "getSubscriptionStatus").mockResolvedValue({
+      tenant_id: "t-client",
+      plan: "professional",
+      subscription_status: "past_due",
+      max_stores: 5,
+      active_stores: 1,
+      total_stores: 1,
+      check_interval_minutes: 60,
+      monthly_runs_used: 42,
+      monthly_runs_limit: 4000,
+      video_retention_days: 30,
+      grace_period_ends_at: "2026-12-27T10:00:00Z",
+      in_grace_period: true,
+      grace_period_expired: false,
+      stripe_customer_id: "cus_123",
+      stripe_subscription_id: "sub_123",
+    });
+    vi.spyOn(api, "listStores").mockResolvedValue({
+      total: 1,
+      items: [
+        {
+          id: "store-1",
+          tenant_id: "t-client",
+          name: "Boutique Officielle",
+          url: "https://maison-lumiere.fr/",
+          domain: "maison-lumiere.fr",
+          is_active: true,
+          check_interval_minutes: 60,
+          alert_email: "secops@maison-lumiere.fr",
+          slack_webhook_url: "https://hooks.slack.com/services/T0/B0/XX",
+          last_status: "incident_detected",
+          last_checked_at: "2026-12-14T18:00:00Z",
+          last_healthy_at: null,
+          open_incidents_count: 1,
+          created_at: "2026-12-14T10:00:00Z",
+          updated_at: "2026-12-14T18:00:00Z",
+        },
+      ],
+    });
+    vi.spyOn(api, "listStoreRuns").mockResolvedValue([
+      {
+        id: "run-ok",
+        store_id: "store-1",
+        public_token: "tok_ok",
+        trigger: "scheduled",
+        status: "healthy",
+        store_url: "https://maison-lumiere.fr/",
+        store_domain: "maison-lumiere.fr",
+        duration_ms: 1200,
+        checkout_hijack_detected: false,
+        duplicate_jquery_detected: false,
+        deprecated_script_tags_count: 0,
+        broken_scripts_count: 0,
+        js_errors_count: 0,
+        incidents_count: 0,
+        mobile_ssim_score: 0.99,
+        desktop_ssim_score: 0.99,
+        visual_anomaly_detected: false,
+        has_video_mobile: false,
+        has_video_desktop: false,
+        started_at: "2026-12-14T16:00:00Z",
+        finished_at: "2026-12-14T16:00:02Z",
+        created_at: "2026-12-14T16:00:00Z",
+      },
+      {
+        id: "run-bot",
+        store_id: "store-1",
+        public_token: "tok_bot",
+        trigger: "scheduled",
+        status: "bot_challenge",
+        store_url: "https://maison-lumiere.fr/",
+        store_domain: "maison-lumiere.fr",
+        duration_ms: 800,
+        checkout_hijack_detected: false,
+        duplicate_jquery_detected: false,
+        deprecated_script_tags_count: 0,
+        broken_scripts_count: 0,
+        js_errors_count: 0,
+        incidents_count: 0,
+        mobile_ssim_score: null,
+        desktop_ssim_score: null,
+        visual_anomaly_detected: false,
+        has_video_mobile: false,
+        has_video_desktop: false,
+        started_at: "2026-12-14T17:00:00Z",
+        finished_at: "2026-12-14T17:00:01Z",
+        created_at: "2026-12-14T17:00:00Z",
+      },
+      {
+        id: "run-inc",
+        store_id: "store-1",
+        public_token: "tok_inc",
+        trigger: "scheduled",
+        status: "incident_detected",
+        store_url: "https://maison-lumiere.fr/",
+        store_domain: "maison-lumiere.fr",
+        duration_ms: 1900,
+        checkout_hijack_detected: true,
+        duplicate_jquery_detected: false,
+        deprecated_script_tags_count: 1,
+        broken_scripts_count: 0,
+        js_errors_count: 0,
+        incidents_count: 1,
+        mobile_ssim_score: 0.85,
+        desktop_ssim_score: 0.99,
+        visual_anomaly_detected: true,
+        has_video_mobile: true,
+        has_video_desktop: false,
+        started_at: "2026-12-14T18:00:00Z",
+        finished_at: "2026-12-14T18:00:02Z",
+        created_at: "2026-12-14T18:00:00Z",
+      },
+    ]);
+    vi.spyOn(api, "listStoreIncidents").mockResolvedValue([]);
+    const signedSpy = vi
+      .spyOn(api, "getSignedArtifactUrl")
+      .mockResolvedValue({
+        artifact_kind: "video_mobile",
+        url: "https://r2.private.test/video_mobile.webm?X-Amz-Signature=ok",
+        expires_in: 900,
+      });
+
+    render(<ClientDashboardPage />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/période de grâce de 7 jours active/i)
+      ).toBeInTheDocument();
+      expect(screen.getByText("Sain (0 anomalie)")).toBeInTheDocument();
+      expect(
+        screen.getByText("Isolé (Anti-Bot Cloudflare)")
+      ).toBeInTheDocument();
+      expect(screen.getByText("Email Resend")).toBeInTheDocument();
+      expect(screen.getByText("Webhook Slack")).toBeInTheDocument();
+      expect(screen.getByText("HTTPS • hooks.slack.com")).toBeInTheDocument();
+    });
+
+    // Open authenticated WebM evidence modal
+    fireEvent.click(screen.getByRole("button", { name: /Preuve \.webm/i }));
+
+    await waitFor(() => {
+      expect(signedSpy).toHaveBeenCalledWith(
+        "ss_live_agency_test_key",
+        "store-1",
+        "run-inc",
+        "video_mobile"
+      );
+      expect(
+        screen.getByText(/Bucket R2 privé • accès vérifié/i)
+      ).toBeInTheDocument();
     });
   });
 });

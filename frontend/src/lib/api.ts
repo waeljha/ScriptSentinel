@@ -2,6 +2,11 @@ import type {
   AlertChannelType,
   AlertDestinationItem,
   AlertDestinationTestResult,
+  ApiKeyCreateResponse,
+  ApiKeyItem,
+  ApiKeyScope,
+  AuthMagicLinkResponse,
+  AuthSessionResponse,
   BillingSubscriptionStatus,
   CspCoverageDetail,
   CspOverview,
@@ -99,6 +104,7 @@ async function requestJson<T>(
   let response: Response;
   try {
     response = await fetch(`${getApiBaseUrl()}${path}`, {
+      credentials: "include",
       ...rest,
       headers: mergedHeaders,
     });
@@ -247,7 +253,102 @@ export async function getPublicAuditReport(
 }
 
 // ---------------------------------------------------------------------------
-// Tenants / Auth
+// Cookie-Session Auth & Scoped API Keys
+// ---------------------------------------------------------------------------
+export async function authRegister(payload: {
+  name: string;
+  email: string;
+  password: string;
+  plan?: PlanTier;
+  alert_email?: string;
+  slack_webhook_url?: string;
+  turnstile_token?: string;
+}): Promise<AuthSessionResponse> {
+  return requestJson<AuthSessionResponse>("/api/v1/auth/register", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function authLogin(payload: {
+  email: string;
+  password: string;
+}): Promise<AuthSessionResponse> {
+  return requestJson<AuthSessionResponse>("/api/v1/auth/login", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function authRequestMagicLink(
+  email: string
+): Promise<AuthMagicLinkResponse> {
+  return requestJson<AuthMagicLinkResponse>("/api/v1/auth/magic-link", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
+export async function authVerifyMagicLink(payload: {
+  token: string;
+  new_password?: string;
+}): Promise<AuthSessionResponse> {
+  return requestJson<AuthSessionResponse>("/api/v1/auth/magic-link/verify", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function authLogout(): Promise<{ logged_out: boolean }> {
+  return requestJson<{ logged_out: boolean }>("/api/v1/auth/logout", {
+    method: "POST",
+  });
+}
+
+export async function authGetMe(
+  apiKey?: string | null
+): Promise<AuthSessionResponse> {
+  return requestJson<AuthSessionResponse>("/api/v1/auth/me", { apiKey });
+}
+
+export async function listApiKeys(
+  apiKey?: string | null
+): Promise<ApiKeyItem[]> {
+  return requestJson<ApiKeyItem[]>("/api/v1/tenants/api-keys", { apiKey });
+}
+
+export async function createScopedApiKey(
+  payload: { name: string; scopes: ApiKeyScope[] },
+  apiKey?: string | null
+): Promise<ApiKeyCreateResponse> {
+  return requestJson<ApiKeyCreateResponse>("/api/v1/tenants/api-keys", {
+    method: "POST",
+    apiKey,
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function rotatePrimaryApiKey(
+  apiKey?: string | null
+): Promise<ApiKeyCreateResponse> {
+  return requestJson<ApiKeyCreateResponse>("/api/v1/tenants/api-keys/rotate", {
+    method: "POST",
+    apiKey,
+  });
+}
+
+export async function revokeApiKey(
+  keyId: string,
+  apiKey?: string | null
+): Promise<void> {
+  return requestJson<void>(
+    `/api/v1/tenants/api-keys/${encodeURIComponent(keyId)}`,
+    { method: "DELETE", apiKey }
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Tenants / Auth (Legacy X-API-Key compatibility)
 // ---------------------------------------------------------------------------
 export async function createTenant(payload: {
   name: string;
@@ -263,7 +364,9 @@ export async function createTenant(payload: {
   });
 }
 
-export async function getMyTenant(apiKey: string): Promise<TenantProfile> {
+export async function getMyTenant(
+  apiKey?: string | null
+): Promise<TenantProfile> {
   return requestJson<TenantProfile>("/api/v1/tenants/me", { apiKey });
 }
 
@@ -271,7 +374,7 @@ export async function getMyTenant(apiKey: string): Promise<TenantProfile> {
 // Monitored Stores CRUD & Runs/Incidents
 // ---------------------------------------------------------------------------
 export async function listStores(
-  apiKey: string,
+  apiKey?: string | null,
   limit = 100,
   offset = 0
 ): Promise<StoreListResponse> {
@@ -282,7 +385,7 @@ export async function listStores(
 }
 
 export async function createStore(
-  apiKey: string,
+  apiKey: string | null | undefined,
   payload: {
     name: string;
     url: string;
@@ -299,7 +402,7 @@ export async function createStore(
 }
 
 export async function updateStore(
-  apiKey: string,
+  apiKey: string | null | undefined,
   storeId: string,
   payload: {
     name?: string;
@@ -318,7 +421,7 @@ export async function updateStore(
 }
 
 export async function deleteStore(
-  apiKey: string,
+  apiKey: string | null | undefined,
   storeId: string
 ): Promise<void> {
   return requestJson<void>(`/api/v1/stores/${encodeURIComponent(storeId)}`, {
@@ -328,7 +431,7 @@ export async function deleteStore(
 }
 
 export async function triggerStoreAudit(
-  apiKey: string,
+  apiKey: string | null | undefined,
   storeId: string,
   wait = false
 ): Promise<PublicAuditCreateResponse> {
@@ -343,7 +446,7 @@ export async function triggerStoreAudit(
 }
 
 export async function listStoreRuns(
-  apiKey: string,
+  apiKey: string | null | undefined,
   storeId: string,
   limit = 25
 ): Promise<RunSummary[]> {
@@ -354,7 +457,7 @@ export async function listStoreRuns(
 }
 
 export async function getStoreRunReport(
-  apiKey: string,
+  apiKey: string | null | undefined,
   storeId: string,
   runId: string
 ): Promise<PublicAuditReport> {
@@ -365,7 +468,7 @@ export async function getStoreRunReport(
 }
 
 export async function getSignedArtifactUrl(
-  apiKey: string,
+  apiKey: string | null | undefined,
   storeId: string,
   runId: string,
   artifactKind:
@@ -385,7 +488,7 @@ export async function getSignedArtifactUrl(
 }
 
 export async function listStoreIncidents(
-  apiKey: string,
+  apiKey: string | null | undefined,
   storeId: string,
   status?: IncidentStatus
 ): Promise<IncidentItem[]> {
@@ -397,7 +500,7 @@ export async function listStoreIncidents(
 }
 
 export async function updateIncidentStatus(
-  apiKey: string,
+  apiKey: string | null | undefined,
   storeId: string,
   incidentId: string,
   status: IncidentStatus
@@ -422,7 +525,7 @@ export async function listBillingPlans(): Promise<PlanCatalogItem[]> {
 }
 
 export async function getSubscriptionStatus(
-  apiKey: string
+  apiKey?: string | null
 ): Promise<BillingSubscriptionStatus> {
   return requestJson<BillingSubscriptionStatus>("/api/v1/billing/subscription", {
     apiKey,
@@ -430,7 +533,7 @@ export async function getSubscriptionStatus(
 }
 
 export async function createCheckoutSession(
-  apiKey: string,
+  apiKey: string | null | undefined,
   plan: PlanTier,
   urls?: { success_url?: string; cancel_url?: string }
 ): Promise<{ session_id: string; checkout_url: string; customer_id: string }> {
@@ -446,7 +549,7 @@ export async function createCheckoutSession(
 }
 
 export async function createPortalSession(
-  apiKey: string,
+  apiKey: string | null | undefined,
   returnUrl?: string
 ): Promise<{ portal_url: string; customer_id: string }> {
   return requestJson("/api/v1/billing/portal-session", {
@@ -460,7 +563,7 @@ export async function createPortalSession(
 // CSP Collector, Violations Triage, Team Alerts & GitHub PR Checks
 // ---------------------------------------------------------------------------
 export async function getCspOverview(
-  apiKey: string,
+  apiKey: string | null | undefined,
   storeId: string
 ): Promise<CspOverview> {
   return requestJson<CspOverview>(
@@ -470,7 +573,7 @@ export async function getCspOverview(
 }
 
 export async function rotateCspToken(
-  apiKey: string,
+  apiKey: string | null | undefined,
   storeId: string
 ): Promise<CspOverview> {
   return requestJson<CspOverview>(
@@ -480,7 +583,7 @@ export async function rotateCspToken(
 }
 
 export async function updateCspSettings(
-  apiKey: string,
+  apiKey: string | null | undefined,
   storeId: string,
   payload: {
     csp_alert_threshold?: number;
@@ -498,7 +601,7 @@ export async function updateCspSettings(
 }
 
 export async function listCspViolations(
-  apiKey: string,
+  apiKey: string | null | undefined,
   storeId: string,
   filters?: {
     status?: CspTriageStatus;
@@ -524,7 +627,7 @@ export async function listCspViolations(
 }
 
 export async function updateCspViolationTriage(
-  apiKey: string,
+  apiKey: string | null | undefined,
   storeId: string,
   groupId: string,
   payload: { status?: CspTriageStatus; triage_notes?: string }
@@ -540,7 +643,7 @@ export async function updateCspViolationTriage(
 }
 
 export async function getCspCoverage(
-  apiKey: string,
+  apiKey: string | null | undefined,
   storeId: string
 ): Promise<CspCoverageDetail> {
   return requestJson<CspCoverageDetail>(
@@ -550,7 +653,7 @@ export async function getCspCoverage(
 }
 
 export async function listAlertDestinations(
-  apiKey: string,
+  apiKey: string | null | undefined,
   storeId: string
 ): Promise<AlertDestinationItem[]> {
   return requestJson<AlertDestinationItem[]>(
@@ -560,7 +663,7 @@ export async function listAlertDestinations(
 }
 
 export async function createAlertDestination(
-  apiKey: string,
+  apiKey: string | null | undefined,
   storeId: string,
   payload: {
     channel: AlertChannelType;
@@ -583,7 +686,7 @@ export async function createAlertDestination(
 }
 
 export async function updateAlertDestination(
-  apiKey: string,
+  apiKey: string | null | undefined,
   storeId: string,
   destinationId: string,
   payload: {
@@ -608,7 +711,7 @@ export async function updateAlertDestination(
 }
 
 export async function deleteAlertDestination(
-  apiKey: string,
+  apiKey: string | null | undefined,
   storeId: string,
   destinationId: string
 ): Promise<void> {
@@ -621,7 +724,7 @@ export async function deleteAlertDestination(
 }
 
 export async function testAlertDestination(
-  apiKey: string,
+  apiKey: string | null | undefined,
   storeId: string,
   destinationId: string
 ): Promise<AlertDestinationTestResult> {
@@ -634,7 +737,7 @@ export async function testAlertDestination(
 }
 
 export async function getGitHubIntegration(
-  apiKey: string,
+  apiKey: string | null | undefined,
   storeId: string
 ): Promise<GitHubIntegrationConfig> {
   return requestJson<GitHubIntegrationConfig>(
@@ -644,7 +747,7 @@ export async function getGitHubIntegration(
 }
 
 export async function upsertGitHubIntegration(
-  apiKey: string,
+  apiKey: string | null | undefined,
   storeId: string,
   payload: {
     repository: string;
@@ -665,7 +768,7 @@ export async function upsertGitHubIntegration(
 }
 
 export async function runCspPrCheck(
-  apiKey: string,
+  apiKey: string | null | undefined,
   storeId: string,
   payload: {
     base_policy?: string;
@@ -685,7 +788,7 @@ export async function runCspPrCheck(
 }
 
 export async function getCspPatchSuggestion(
-  apiKey: string,
+  apiKey: string | null | undefined,
   storeId: string
 ): Promise<CspPatchSuggestion> {
   return requestJson<CspPatchSuggestion>(
@@ -695,7 +798,7 @@ export async function getCspPatchSuggestion(
 }
 
 export async function fetchLiveCspPolicy(
-  apiKey: string,
+  apiKey: string | null | undefined,
   storeId: string
 ): Promise<CspPatchSuggestion> {
   return requestJson<CspPatchSuggestion>(

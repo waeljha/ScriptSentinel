@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.security import hash_api_key
+from app.api.security import hash_api_key, hash_token
 from app.config import Settings, get_settings
+from app.db.auth_models import ApiKey, ApiKeyScope, User, UserSession
 from app.db.models import Tenant
 from app.db.session import get_db_session
 from app.scanner.audit_store import BrowserManager, StoreAuditor
@@ -18,10 +20,12 @@ from app.scanner.ssrf_guard import SSRFGuard
 from app.services.ai_diagnostics import AIDiagnosticsService
 from app.services.audit_pipeline import AuditPipeline
 from app.services.billing import BillingService
+from app.services.csp_collector import CspCollectorRateLimiter
 from app.services.notifications import NotificationService
 from app.services.public_audit_guard import PublicAuditGuard
 from app.services.security_diff import SecurityDiffEngine
 from app.services.storage import S3StorageClient
+from app.services.team_alerts import TeamAlertService
 from app.services.visual_diff import VisualComparator
 
 
@@ -70,11 +74,34 @@ def get_notification_service(
     return NotificationService(settings=settings, ssrf_guard=ssrf_guard)
 
 
+def get_team_alert_service(
+    settings: Annotated[Settings, Depends(get_settings)],
+    ssrf_guard: Annotated[SSRFGuard, Depends(get_ssrf_guard)],
+) -> TeamAlertService:
+    """Return the anti-noise CSP team alert service (Slack, Teams, Generic Webhook)."""
+    return TeamAlertService(settings=settings, ssrf_guard=ssrf_guard)
+
+
+def get_csp_rate_limiter(
+    request: Request,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> CspCollectorRateLimiter:
+    """Return the shared CSP collector rate limiter on app.state."""
+    limiter: CspCollectorRateLimiter | None = getattr(
+        request.app.state, "csp_rate_limiter", None
+    )
+    if limiter is None:
+        limiter = CspCollectorRateLimiter(settings=settings)
+        request.app.state.csp_rate_limiter = limiter
+    return limiter
+
+
 def get_billing_service(
     settings: Annotated[Settings, Depends(get_settings)],
+    notifications: Annotated[NotificationService, Depends(get_notification_service)],
 ) -> BillingService:
-    """Return the Stripe subscription billing service."""
-    return BillingService(settings=settings)
+    """Return the Stripe subscription billing service with Resend welcome emails."""
+    return BillingService(settings=settings, notification_service=notifications)
 
 
 def get_public_audit_guard(
@@ -128,18 +155,69 @@ def get_audit_pipeline(
     )
 
 
-async def get_current_tenant(
-    session: Annotated[AsyncSession, Depends(db_session_dep)],
-    x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
-) -> Tenant:
-    """Authenticate tenant via `X-API-Key` header using SHA-256 digest lookup."""
-    if not x_api_key or not x_api_key.strip():
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing X-API-Key header.",
-        )
+SESSION_COOKIE_NAME = "ss_session"
 
-    key_hash = hash_api_key(x_api_key.strip())
+
+def _ensure_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
+
+
+def _is_ci_pr_check_route(request: Request) -> bool:
+    """Allow `ci:pr_check`-scoped tokens exclusively on the CSP PR check endpoint."""
+    path = request.url.path.rstrip("/")
+    return request.method.upper() == "POST" and path.endswith("/csp/pr-check")
+
+
+async def _authenticate_api_key(
+    request: Request,
+    session: AsyncSession,
+    raw_api_key: str,
+) -> Tenant:
+    key_hash = hash_api_key(raw_api_key.strip())
+
+    # 1. Check scoped `api_keys` table first
+    api_key_row = (
+        await session.execute(
+            select(ApiKey).where(
+                ApiKey.key_hash == key_hash,
+                ApiKey.is_active.is_(True),
+                ApiKey.revoked_at.is_(None),
+            )
+        )
+    ).scalar_one_or_none()
+    if api_key_row is not None:
+        scopes = list(api_key_row.scopes or [])
+        has_full = ApiKeyScope.FULL.value in scopes
+        if not has_full:
+            if ApiKeyScope.CI_PR_CHECK.value in scopes and _is_ci_pr_check_route(request):
+                pass
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Cette clé API est restreinte au scope 'ci:pr_check'.",
+                )
+        tenant = (
+            await session.execute(
+                select(Tenant).where(
+                    Tenant.id == api_key_row.tenant_id,
+                    Tenant.is_active.is_(True),
+                )
+            )
+        ).scalar_one_or_none()
+        if tenant is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or inactive API key.",
+            )
+        api_key_row.last_used_at = datetime.now(UTC)
+        request.state.api_key_scopes = scopes
+        request.state.current_user = None
+        request.state.current_session = None
+        return tenant
+
+    # 2. Backward compatibility for legacy tenants created without an `api_keys` row
     stmt = select(Tenant).where(Tenant.api_key_hash == key_hash, Tenant.is_active.is_(True))
     tenant = (await session.execute(stmt)).scalar_one_or_none()
     if tenant is None:
@@ -147,14 +225,86 @@ async def get_current_tenant(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or inactive API key.",
         )
+    request.state.api_key_scopes = [ApiKeyScope.FULL.value]
+    request.state.current_user = None
+    request.state.current_session = None
     return tenant
 
 
+async def _authenticate_session_cookie(
+    request: Request,
+    session: AsyncSession,
+) -> Tenant | None:
+    raw_cookie = request.cookies.get(SESSION_COOKIE_NAME)
+    if not raw_cookie or not raw_cookie.strip():
+        return None
+
+    token_hash = hash_token(raw_cookie)
+    now = datetime.now(UTC)
+    user_session = (
+        await session.execute(
+            select(UserSession).where(
+                UserSession.token_hash == token_hash,
+                UserSession.revoked_at.is_(None),
+            )
+        )
+    ).scalar_one_or_none()
+    if user_session is None or _ensure_utc(user_session.expires_at) <= now:
+        return None
+
+    user = (
+        await session.execute(
+            select(User).where(
+                User.id == user_session.user_id,
+                User.is_active.is_(True),
+            )
+        )
+    ).scalar_one_or_none()
+    if user is None:
+        return None
+
+    tenant = (
+        await session.execute(
+            select(Tenant).where(
+                Tenant.id == user_session.tenant_id,
+                Tenant.is_active.is_(True),
+            )
+        )
+    ).scalar_one_or_none()
+    if tenant is None:
+        return None
+
+    request.state.current_user = user
+    request.state.current_session = user_session
+    request.state.api_key_scopes = [ApiKeyScope.FULL.value]
+    return tenant
+
+
+async def get_current_tenant(
+    request: Request,
+    session: Annotated[AsyncSession, Depends(db_session_dep)],
+    x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
+) -> Tenant:
+    """Authenticate tenant via `X-API-Key` header OR revocable `HttpOnly` session cookie."""
+    if x_api_key and x_api_key.strip():
+        return await _authenticate_api_key(request, session, x_api_key)
+
+    cookie_tenant = await _authenticate_session_cookie(request, session)
+    if cookie_tenant is not None:
+        return cookie_tenant
+
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Authentification requise (session ou clé API).",
+    )
+
+
 async def get_optional_tenant(
+    request: Request,
     session: Annotated[AsyncSession, Depends(db_session_dep)],
     x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
 ) -> Tenant | None:
-    """Return the authenticated Tenant when `X-API-Key` is provided, or `None` for anonymous callers."""
-    if not x_api_key or not x_api_key.strip():
-        return None
-    return await get_current_tenant(session=session, x_api_key=x_api_key)
+    """Return the authenticated Tenant via `X-API-Key` or session cookie, or `None` if anonymous."""
+    if x_api_key and x_api_key.strip():
+        return await _authenticate_api_key(request, session, x_api_key)
+    return await _authenticate_session_cookie(request, session)

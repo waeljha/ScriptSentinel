@@ -17,6 +17,7 @@ from sqlalchemy import update
 from sqlalchemy.exc import OperationalError
 
 from app.api.routes.artifacts import router as artifacts_router
+from app.api.routes.auth import router as auth_router
 from app.api.routes.billing import router as billing_router
 from app.api.routes.csp import router as csp_router
 from app.api.routes.csp_collector import router as csp_collector_router
@@ -185,6 +186,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     application.include_router(health_router)
+    application.include_router(auth_router)
     application.include_router(artifacts_router)
     application.include_router(public_audit_router)
     application.include_router(tenants_router)

@@ -33,7 +33,11 @@ import {
   listStores,
   triggerStoreAudit,
 } from "@/lib/api";
-import { setStoredApiKey, useApiKey } from "@/lib/auth-store";
+import {
+  clearAuthSession,
+  useApiKey,
+  useAuthSession,
+} from "@/lib/auth-store";
 import type { RunSummary, StoreItem, TenantProfile } from "@/lib/types";
 import {
   formatDateTime,
@@ -46,6 +50,8 @@ type FleetFilter = "all" | "incidents" | "healthy" | "isolated";
 
 export default function AgencyFleetPage(): React.ReactElement {
   const apiKey = useApiKey();
+  const session = useAuthSession();
+  const isAuthenticated = session.authenticated || Boolean(apiKey);
 
   const [tenant, setTenant] = useState<TenantProfile | null>(null);
   const [stores, setStores] = useState<StoreItem[]>([]);
@@ -63,7 +69,7 @@ export default function AgencyFleetPage(): React.ReactElement {
   const [clientUrl, setClientUrl] = useState("");
   const [adding, setAdding] = useState(false);
 
-  const loadFleet = useCallback(async (key: string) => {
+  const loadFleet = useCallback(async (key: string | null) => {
     setLoading(true);
     setError(null);
     try {
@@ -91,8 +97,11 @@ export default function AgencyFleetPage(): React.ReactElement {
           ? err.message
           : "Impossible de charger la flotte Agence.";
       setError(msg);
-      if (msg.toLowerCase().includes("api key")) {
-        setStoredApiKey(null);
+      if (
+        msg.toLowerCase().includes("api key") ||
+        msg.toLowerCase().includes("authentification requise")
+      ) {
+        clearAuthSession();
       }
     } finally {
       setLoading(false);
@@ -100,8 +109,8 @@ export default function AgencyFleetPage(): React.ReactElement {
   }, []);
 
   useEffect(() => {
-    if (apiKey) void loadFleet(apiKey);
-  }, [apiKey, loadFleet]);
+    if (isAuthenticated) void loadFleet(apiKey);
+  }, [isAuthenticated, apiKey, loadFleet]);
 
   const filteredStores = useMemo(() => {
     return stores.filter((s) => {
@@ -130,7 +139,7 @@ export default function AgencyFleetPage(): React.ReactElement {
     });
   }, [stores, query, filter]);
 
-  if (!apiKey) {
+  if (!isAuthenticated) {
     return (
       <TenantAuthPanel
         defaultPlan="agency"
@@ -153,7 +162,7 @@ export default function AgencyFleetPage(): React.ReactElement {
 
   async function handleQuickAdd(e: React.FormEvent): Promise<void> {
     e.preventDefault();
-    if (!apiKey) return;
+    if (!isAuthenticated) return;
     setError(null);
     setInfo(null);
     setAdding(true);
@@ -176,7 +185,7 @@ export default function AgencyFleetPage(): React.ReactElement {
   }
 
   async function handleScanStore(store: StoreItem): Promise<void> {
-    if (!apiKey) return;
+    if (!isAuthenticated) return;
     setError(null);
     try {
       const run = await triggerStoreAudit(apiKey, store.id, false);
@@ -201,7 +210,7 @@ export default function AgencyFleetPage(): React.ReactElement {
       return;
     }
 
-    if (!apiKey) return;
+    if (!isAuthenticated) return;
     setExportingStoreId(store.id);
     try {
       const fullReport = await getStoreRunReport(

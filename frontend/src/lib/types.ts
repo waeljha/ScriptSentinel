@@ -54,6 +54,15 @@ export interface PublicAuditPartialResults {
   ai_readiness: AiReadinessResult | null;
 }
 
+export interface PublicTrialStatus {
+  limit: number;
+  used: boolean;
+  remaining_audits: number;
+  existing_public_token: string | null;
+  existing_store_domain: string | null;
+  existing_report_url: string | null;
+}
+
 export interface PublicAuditCreateResponse {
   run_id: string;
   public_token: string;
@@ -219,6 +228,30 @@ export interface ReportPayload {
   visual_diffs?: Record<string, VisualDiffPayload>;
 }
 
+export interface DiagnosticIssueItem {
+  id: string;
+  title: string;
+  severity: IncidentSeverity;
+  risk_score: number;
+  urgency: string;
+  impact_area: string;
+  effort: string;
+  simple_summary: string;
+  business_impact: string;
+  technical_cause: string;
+  affected_items: string[];
+  remediation_steps: string[];
+  technical_details: string[];
+}
+
+export interface DiagnosticOverallAssessment {
+  verdict: string;
+  risk_score: number;
+  urgency: string;
+  sales_impact: string;
+  issue_count: number;
+}
+
 export interface AIDiagnosisPayload {
   executive_summary: string;
   business_impact: string;
@@ -227,6 +260,8 @@ export interface AIDiagnosisPayload {
   affected_apps: string[];
   remediation_steps: string[];
   script_tag_2027_action_plan: string[];
+  overall_assessment?: DiagnosticOverallAssessment | null;
+  issues?: DiagnosticIssueItem[];
   confidence: number;
   provider: string;
   used_fallback: boolean;
@@ -293,13 +328,58 @@ export interface TenantProfile {
   max_stores: number;
   check_interval_minutes: number;
   subscription_status: string;
+  payment_failed_at?: string | null;
+  grace_period_ends_at?: string | null;
   alert_email: string | null;
   slack_webhook_url: string | null;
+  resend_enabled?: boolean;
   is_active: boolean;
   created_at: string;
 }
 
 export interface TenantCreateResponse extends TenantProfile {
+  api_key: string;
+}
+
+export type UserRole = "owner" | "member" | "viewer";
+
+export type ApiKeyScope = "full" | "ci:pr_check";
+
+export interface UserProfile {
+  id: string;
+  tenant_id: string;
+  email: string;
+  name: string;
+  role: UserRole;
+  is_active: boolean;
+  last_login_at?: string | null;
+  created_at: string;
+}
+
+export interface AuthSessionResponse {
+  authenticated: boolean;
+  user: UserProfile | null;
+  tenant: TenantProfile;
+}
+
+export interface AuthMagicLinkResponse {
+  sent: boolean;
+  detail: string;
+}
+
+export interface ApiKeyItem {
+  id: string;
+  tenant_id: string;
+  name: string;
+  key_prefix: string;
+  scopes: string[];
+  is_active: boolean;
+  last_used_at?: string | null;
+  revoked_at?: string | null;
+  created_at: string;
+}
+
+export interface ApiKeyCreateResponse extends ApiKeyItem {
   api_key: string;
 }
 
@@ -346,6 +426,8 @@ export interface RunSummary {
   mobile_ssim_score: number | null;
   desktop_ssim_score: number | null;
   visual_anomaly_detected: boolean;
+  has_video_mobile?: boolean;
+  has_video_desktop?: boolean;
   started_at: string;
   finished_at: string | null;
   created_at: string;
@@ -373,6 +455,218 @@ export interface BillingSubscriptionStatus {
   active_stores: number;
   total_stores: number;
   check_interval_minutes: number;
+  monthly_runs_used?: number;
+  monthly_runs_limit?: number | null;
+  video_retention_days?: number;
+  payment_failed_at?: string | null;
+  grace_period_ends_at?: string | null;
+  in_grace_period?: boolean;
+  grace_period_expired?: boolean;
   stripe_customer_id: string | null;
   stripe_subscription_id: string | null;
+}
+
+export interface SignedArtifactUrl {
+  artifact_kind: string;
+  url: string;
+  expires_in: number;
+}
+
+// ---------------------------------------------------------------------------
+// CSP Monitoring, Team Alert Destinations & GitHub PR Checks
+// ---------------------------------------------------------------------------
+export type CspTriageStatus =
+  | "new"
+  | "investigating"
+  | "expected"
+  | "resolved"
+  | "ignored";
+
+export type AlertChannelType = "slack" | "teams" | "webhook";
+
+export interface PlatformSnippet {
+  platform: string;
+  title: string;
+  filename: string;
+  language: string;
+  description: string;
+  code: string;
+}
+
+export interface CspCoverageSummary {
+  observed_pages_count: number;
+  csp_reports_total: number;
+  last_csp_report_at: string | null;
+  last_synthetic_scan_status: RunStatus | null;
+  last_synthetic_scan_at: string | null;
+  coverage_disclaimer: string;
+}
+
+export interface CspOverview {
+  store_id: string;
+  store_name: string;
+  domain: string;
+  collector_url: string;
+  grouping_rule: string;
+  csp_alert_threshold: number;
+  csp_alert_cooldown_minutes: number;
+  total_reports_received: number;
+  total_groups: number;
+  open_groups: number;
+  active_last_24h: number;
+  coverage: CspCoverageSummary;
+  snippets: PlatformSnippet[];
+}
+
+export interface CspViolationGroup {
+  id: string;
+  store_id: string;
+  fingerprint: string;
+  grouping_key: string;
+  effective_directive: string;
+  violated_directive: string;
+  blocked_resource: string;
+  blocked_host: string | null;
+  disposition: "enforce" | "report" | string;
+  document_host: string | null;
+  sample_document_path: string | null;
+  sample_source_file: string | null;
+  sample_line_number: number | null;
+  sample_column_number: number | null;
+  sample_script_snippet: string | null;
+  sample_report_format: string;
+  status: CspTriageStatus;
+  triage_notes: string | null;
+  occurrences_count: number;
+  first_seen_at: string;
+  last_seen_at: string;
+  last_alerted_at: string | null;
+  last_alert_reason: string | null;
+}
+
+export interface CspViolationListResponse {
+  items: CspViolationGroup[];
+  total: number;
+  directives: string[];
+}
+
+export interface CspObservedPage {
+  id: string;
+  normalized_url: string;
+  path: string;
+  source: string;
+  violation_count: number;
+  first_seen_at: string;
+  last_seen_at: string;
+}
+
+export interface CspCoverageDetail {
+  summary: CspCoverageSummary;
+  pages: CspObservedPage[];
+}
+
+export interface AlertDestinationItem {
+  id: string;
+  store_id: string;
+  channel: AlertChannelType;
+  name: string;
+  target_host: string;
+  target_hint: string;
+  has_signing_secret: boolean;
+  is_enabled: boolean;
+  min_occurrences: number;
+  cooldown_minutes: number;
+  last_sent_at: string | null;
+  last_status: string | null;
+  last_error: string | null;
+  last_reason: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AlertDestinationTestResult {
+  destination_id: string;
+  channel: string;
+  status: string;
+  reason: string;
+  http_status: number | null;
+  error: string | null;
+}
+
+export interface GitHubIntegrationConfig {
+  store_id: string;
+  configured: boolean;
+  repository: string | null;
+  default_branch: string;
+  monitored_paths: string[];
+  has_webhook_secret: boolean;
+  is_enabled: boolean;
+  webhook_url: string;
+  github_token_configured: boolean;
+  last_pr_number: number | null;
+  last_pr_status: string | null;
+  last_pr_summary: string | null;
+  last_checked_at: string | null;
+}
+
+export interface CspDirectiveDiffItem {
+  directive: string;
+  status: "added" | "removed" | "modified";
+  added_sources: string[];
+  removed_sources: string[];
+}
+
+export interface CspFindingItem {
+  rule_id: string;
+  severity: IncidentSeverity;
+  directive: string;
+  title: string;
+  detail: string;
+  recommendation: string;
+}
+
+export interface CspPrCheckResult {
+  verdict: "pass" | "warn" | "fail";
+  summary: string;
+  base_directives_count: number;
+  head_directives_count: number;
+  directive_changes: CspDirectiveDiffItem[];
+  findings: CspFindingItem[];
+  markdown_comment: string;
+}
+
+export interface CspPatchAdditionItem {
+  directive: string;
+  source_to_add: string;
+  violation_group_id: string;
+  occurrences_count: number;
+  reason: string;
+}
+
+export interface CspPatchManualActionItem {
+  directive: string;
+  blocked_resource: string;
+  violation_group_id: string;
+  occurrences_count: number;
+  recommendation: string;
+}
+
+export interface CspPatchSuggestion {
+  store_id: string;
+  domain: string;
+  observed_mode: "enforce" | "report-only" | "none";
+  enforce_header: string | null;
+  report_only_header: string | null;
+  reporting_endpoints: string | null;
+  captured_at: string | null;
+  base_policy: string;
+  suggested_policy: string;
+  has_changes: boolean;
+  active_violations_considered: number;
+  already_covered_count: number;
+  proposed_additions: CspPatchAdditionItem[];
+  manual_actions: CspPatchManualActionItem[];
+  unified_diff: string;
+  analysis: CspPrCheckResult | null;
+  pr_markdown: string;
 }

@@ -1,5 +1,5 @@
-- Fait : Phase 1/5 DONE — quotas Free (20 runs/mois) + Agency recalibré (10 boutiques, 1h défaut / 15m prioritaire, 10 000 runs/mois), rate-limit + Turnstile + anti-énumération sur `/api/v1/tenants`, `TRUSTED_PROXY_IPS`, fail-fast `SECRET_KEY` prod, alertes CSP async (`BackgroundTasks`/TaskIQ), `collapse_ids=True` sur `CspObservedPage`, secret GitHub par intégration en SQL, `wait=true` interdit en prod (`ruff`/`mypy`/`pytest` 169/169, `tsc`/`vitest` 19/19, `next build` OK).
-- En cours : Passage à la Phase 2/5 (Auth session cookie HttpOnly, récupération, crypto standard `cryptography`, clés API scoppées & rotation).
+- Fait : Phase 2/5 DONE — crypto AES-256-GCM `v2:` (`cryptography`, compat `v1:`), webhooks Slack chiffrés au repos + masqués en lecture, migration Alembic `0009` (`users`, `user_sessions`, `api_keys`), endpoints `/api/v1/auth/*` (cookie `HttpOnly`, PBKDF2-SHA256, magic-link 15m), clés API scoppées `full`/`ci:pr_check` + rotation/révocation, UI auth sans `localStorage` + Paramètres Clés API (`ruff`/`mypy`/161 tests + `tsc`/`vitest` 22/22 + `next build` OK).
+- En cours : Passage à la Phase 3/5 (Onboarding, démo statique sans piège, RGPD/ePrivacy sans fingerprinting GPU, bouton mobile, nettoyage UX/UI & onboarding CSP).
 - Bloqué : Aucun.
-- Prochain checkpoint : Phase 2/5 — installer `cryptography`, créer migration Alembic `0009`, endpoints `/api/v1/auth/*` + rotation clés + UI auth sans `localStorage`.
-- Risques P0/P1 : Installer `cryptography` (requiert accès réseau hors sandbox pour `uv add cryptography`).
+- Prochain checkpoint : Phase 3/5 — unifier ScriptSentinel, formulaire Hero, `/audit/demo` sans brûler l'essai, retirer WebGL/GPU fingerprinting, nettoyer sidebar & messages d'erreur, checklist CSP 3 étapes + violation test.
+- Risques P0/P1 : Aucun bloquant (`0009_auth_sessions_and_scoped_api_keys (head)` appliquée).

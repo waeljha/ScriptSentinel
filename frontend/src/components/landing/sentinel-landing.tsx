@@ -9,7 +9,8 @@ import {
   Check,
   Code2,
   Globe,
-  KeyRound,
+  Lock,
+  Mail,
   Route,
   ShieldCheck,
   Sparkles,
@@ -17,8 +18,8 @@ import {
 } from "lucide-react";
 import { RecentAuditsStrip } from "@/components/recent-audits-strip";
 import { useWorkspace } from "@/components/shell/workspace-context";
-import { getMyTenant } from "@/lib/api";
-import { setStoredApiKey, useApiKey } from "@/lib/auth-store";
+import { authLogin, authRequestMagicLink } from "@/lib/api";
+import { setAuthSession, useApiKey, useAuthSession } from "@/lib/auth-store";
 
 const PLANS = [
   {
@@ -68,14 +69,19 @@ const PLANS = [
 export function SentinelLanding(): React.ReactElement {
   const router = useRouter();
   const apiKey = useApiKey();
+  const session = useAuthSession();
+  const isLoggedIn = session.authenticated || Boolean(apiKey);
   const { openNewAuditModal, pushToast } = useWorkspace();
 
   const tiltRef = useRef<HTMLDivElement | null>(null);
   const [loginOpen, setLoginOpen] = useState(false);
-  const [apiKeyInput, setApiKeyInput] = useState("");
-  const [showKey, setShowKey] = useState(false);
+  const [loginMode, setLoginMode] = useState<"password" | "magic">("password");
+  const [loginEmail, setLoginEmail] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [loginLoading, setLoginLoading] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
+  const [loginInfo, setLoginInfo] = useState<string | null>(null);
 
   useEffect(() => {
     if (!loginOpen) return;
@@ -104,21 +110,30 @@ export function SentinelLanding(): React.ReactElement {
   async function handleLoginSubmit(e: React.FormEvent): Promise<void> {
     e.preventDefault();
     setLoginError(null);
-    const trimmed = apiKeyInput.trim();
-    if (!trimmed) {
-      setLoginError("Veuillez saisir votre clé API (ss_live_…).");
+    setLoginInfo(null);
+    const trimmedEmail = loginEmail.trim();
+    if (!trimmedEmail) {
+      setLoginError("Veuillez saisir votre adresse email.");
       return;
     }
     setLoginLoading(true);
     try {
-      await getMyTenant(trimmed);
-      setStoredApiKey(trimmed);
-      setLoginOpen(false);
-      pushToast("Connexion réussie · ouverture de votre espace Sentinel.");
-      router.push("/dashboard");
+      if (loginMode === "magic") {
+        const res = await authRequestMagicLink(trimmedEmail);
+        setLoginInfo(res.detail);
+      } else {
+        const authRes = await authLogin({
+          email: trimmedEmail,
+          password: loginPassword,
+        });
+        setAuthSession(authRes);
+        setLoginOpen(false);
+        pushToast("Connexion réussie · ouverture de votre espace ScriptSentinel.");
+        router.push("/dashboard");
+      }
     } catch (err) {
       setLoginError(
-        err instanceof Error ? err.message : "Clé API invalide ou inactive."
+        err instanceof Error ? err.message : "Email ou mot de passe invalide."
       );
     } finally {
       setLoginLoading(false);
@@ -174,7 +189,7 @@ export function SentinelLanding(): React.ReactElement {
           </nav>
 
           <div className="flex items-center gap-2.5">
-            {apiKey ? (
+            {isLoggedIn ? (
               <Link
                 href="/dashboard"
                 className="ss-btn-quiet hidden min-h-[42px] items-center justify-center rounded-[13px] px-4 text-xs font-bold sm:inline-flex"
@@ -967,7 +982,7 @@ export function SentinelLanding(): React.ReactElement {
               <span className="ss-brand-mark grid h-7 w-7 place-items-center rounded-[10px]">
                 <ShieldCheck className="h-4 w-4" />
               </span>
-              Sentinel
+              ScriptSentinel
             </div>
 
             <h2
@@ -976,39 +991,68 @@ export function SentinelLanding(): React.ReactElement {
             >
               Bienvenue dans votre espace.
             </h2>
-            <p className="mt-1.5 text-xs leading-relaxed text-[#91a19a]">
-              Connectez votre clé API Tenant pour retrouver vos boutiques,
-              alertes et rapports 24/7.
+            <p className="mt-1.5 text-xs leading-relaxed text-[#9bb0a7]">
+              {loginMode === "magic"
+                ? "Recevez un lien de connexion à usage unique par email (valable 15 minutes)."
+                : "Connectez-vous avec votre email et mot de passe pour accéder à vos boutiques, alertes et rapports 24/7."}
             </p>
 
             <form onSubmit={handleLoginSubmit} className="mt-5 space-y-3.5">
               <div>
                 <label
-                  htmlFor="intro-api-key"
-                  className="mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-[#bbc9c1]"
+                  htmlFor="intro-login-email"
+                  className="mb-1.5 block text-xs font-semibold text-[#c9d8d0]"
                 >
-                  Clé API Tenant
+                  Email professionnel
                 </label>
-                <div className="relative">
-                  <input
-                    id="intro-api-key"
-                    type={showKey ? "text" : "password"}
-                    value={apiKeyInput}
-                    onChange={(e) => setApiKeyInput(e.target.value)}
-                    placeholder="ss_live_…"
-                    autoFocus
-                    required
-                    className="h-11 w-full rounded-[11px] border border-[#bde2d8]/16 bg-[#04090a]/60 pl-3.5 pr-16 text-xs text-[#e8f1eb] placeholder:text-[#56665e] focus:border-[#83f0bd]/55 focus:outline-none focus:ring-2 focus:ring-[#5ee09f]/15"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowKey((v) => !v)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 px-1.5 py-1 text-[10px] font-semibold text-[#72837a] hover:text-[#d7eee1]"
-                  >
-                    {showKey ? "Masquer" : "Afficher"}
-                  </button>
-                </div>
+                <input
+                  id="intro-login-email"
+                  type="email"
+                  autoComplete="email"
+                  value={loginEmail}
+                  onChange={(e) => setLoginEmail(e.target.value)}
+                  placeholder="ops@votre-boutique.fr"
+                  autoFocus
+                  required
+                  className="h-11 w-full rounded-[11px] border border-[#bde2d8]/16 bg-[#04090a]/60 px-3.5 text-xs text-[#e8f1eb] placeholder:text-[#7c9087] focus:border-[#83f0bd]/55 focus:outline-none focus:ring-2 focus:ring-[#5ee09f]/15"
+                />
               </div>
+
+              {loginMode === "password" ? (
+                <div>
+                  <label
+                    htmlFor="intro-login-password"
+                    className="mb-1.5 block text-xs font-semibold text-[#c9d8d0]"
+                  >
+                    Mot de passe
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="intro-login-password"
+                      type={showPassword ? "text" : "password"}
+                      autoComplete="current-password"
+                      value={loginPassword}
+                      onChange={(e) => setLoginPassword(e.target.value)}
+                      placeholder="••••••••"
+                      required
+                      className="h-11 w-full rounded-[11px] border border-[#bde2d8]/16 bg-[#04090a]/60 pl-3.5 pr-16 text-xs text-[#e8f1eb] placeholder:text-[#7c9087] focus:border-[#83f0bd]/55 focus:outline-none focus:ring-2 focus:ring-[#5ee09f]/15"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 px-1.5 py-1 text-xs font-semibold text-[#9bb0a7] hover:text-[#d7eee1]"
+                    >
+                      {showPassword ? "Masquer" : "Afficher"}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              {loginInfo ? (
+                <div className="rounded-xl border border-[#83f0bd]/30 bg-[#2fa67e]/15 px-3 py-2.5 text-xs text-[#d7ffec]">
+                  {loginInfo}
+                </div>
+              ) : null}
 
               {loginError ? (
                 <div
@@ -1024,17 +1068,39 @@ export function SentinelLanding(): React.ReactElement {
                 disabled={loginLoading}
                 className="ss-glass ss-btn-primary inline-flex h-11 w-full items-center justify-center gap-2 rounded-[13px] px-4 text-xs font-bold disabled:opacity-60"
               >
-                <KeyRound className="h-3.5 w-3.5" />
+                {loginMode === "magic" ? (
+                  <Mail className="h-3.5 w-3.5" />
+                ) : (
+                  <Lock className="h-3.5 w-3.5" />
+                )}
                 <span>
                   {loginLoading
                     ? "Vérification…"
-                    : "Accéder à mon espace client"}
+                    : loginMode === "magic"
+                      ? "Recevoir un lien de connexion"
+                      : "Accéder à mon espace client"}
                 </span>
               </button>
+
+              <div className="text-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoginMode((m) => (m === "password" ? "magic" : "password"));
+                    setLoginError(null);
+                    setLoginInfo(null);
+                  }}
+                  className="text-xs font-medium text-[#83f0bd] hover:text-white"
+                >
+                  {loginMode === "password"
+                    ? "Mot de passe oublié ? Recevoir un lien magique"
+                    : "Revenir à la connexion par mot de passe"}
+                </button>
+              </div>
             </form>
 
-            <div className="mt-4 border-t border-[#bde2d8]/10 pt-4 text-center text-[11px] text-[#879891]">
-              Pas encore de clé API ?{" "}
+            <div className="mt-4 border-t border-[#bde2d8]/10 pt-4 text-center text-xs text-[#9bb0a7]">
+              Pas encore de compte ?{" "}
               <Link
                 href="/dashboard"
                 onClick={() => setLoginOpen(false)}

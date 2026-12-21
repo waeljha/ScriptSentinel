@@ -106,7 +106,7 @@ async def _provision_tenant_and_project(
 
 def test_secret_crypto_roundtrip_and_tamper_detection() -> None:
     enc = encrypt_secret("https://hooks.slack.com/services/T0/B0/SECRET", secret_key="k1")
-    assert enc.startswith("v1:")
+    assert enc.startswith("v2:")
     assert "SECRET" not in enc
     assert decrypt_secret(enc, secret_key="k1") == "https://hooks.slack.com/services/T0/B0/SECRET"
 

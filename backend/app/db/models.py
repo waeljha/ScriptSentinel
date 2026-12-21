@@ -519,6 +519,13 @@ class PublicAuditTrial(Base):
     )
 
 
+from app.db.auth_models import (  # noqa: F401
+    ApiKey,
+    ApiKeyScope,
+    User,
+    UserRole,
+    UserSession,
+)
 from app.db.csp_models import (  # noqa: F401
     AlertChannelType,
     AlertDestination,

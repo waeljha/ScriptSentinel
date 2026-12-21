@@ -18,6 +18,7 @@ import resend
 import structlog
 from pydantic import BaseModel, Field
 
+from app.api.crypto import decrypt_optional_webhook
 from app.config import Settings, get_settings
 from app.db.models import AuditRun, Incident, Store, Tenant
 from app.scanner.models import IncidentSeverity, ScanStatus
@@ -246,6 +247,60 @@ def build_slack_block_kit_payload(
     }
 
 
+def build_welcome_email_html(
+    *,
+    tenant_name: str,
+    plan_name: str,
+    max_stores: int,
+    monthly_runs: int | None,
+    check_interval_minutes: int,
+    dashboard_url: str,
+) -> tuple[str, str, str]:
+    """Build (subject, html_body, text_body) for a new paid subscriber welcome email."""
+    cadence_label = (
+        f"toutes les {check_interval_minutes // 60} heures"
+        if check_interval_minutes >= 60 and check_interval_minutes % 60 == 0
+        else f"toutes les {check_interval_minutes} minutes"
+    )
+    runs_label = f"{monthly_runs:,} runs/mois".replace(",", " ") if monthly_runs else "surveillance continue"
+    subject = f"Bienvenue sur ScriptSentinel — Offre {plan_name} activée"
+
+    html_body = f"""<!DOCTYPE html>
+<html lang="fr">
+<body style="margin:0;padding:24px;background:#090b12;color:#e2e8f0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+  <div style="max-width:620px;margin:0 auto;background:#111524;border:1px solid #232a45;border-radius:14px;overflow:hidden;">
+    <div style="background:linear-gradient(135deg,#312e81,#1d4ed8);color:#ffffff;padding:22px 24px;">
+      <div style="font-size:12px;text-transform:uppercase;letter-spacing:0.08em;opacity:0.9;">ScriptSentinel</div>
+      <h1 style="margin:6px 0 0;font-size:22px;">Bienvenue, {html.escape(tenant_name)}</h1>
+    </div>
+    <div style="padding:24px;">
+      <p style="margin:0 0 14px;color:#e2e8f0;font-size:15px;line-height:1.6;">
+        Votre abonnement <strong>{html.escape(plan_name)}</strong> est actif. Votre surveillance synthétique Shopify zero-footprint est prête.
+      </p>
+      <ul style="margin:0 0 20px;padding-left:20px;color:#cbd5e1;font-size:14px;line-height:1.7;">
+        <li><strong>Quota boutiques :</strong> jusqu&apos;à {max_stores} boutique(s) Shopify</li>
+        <li><strong>Volume inclus :</strong> {html.escape(runs_label)}</li>
+        <li><strong>Cadence minimale :</strong> {html.escape(cadence_label)}</li>
+      </ul>
+      <a href="{html.escape(dashboard_url)}" style="display:inline-block;background:#4f46e5;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:999px;font-weight:600;font-size:14px;">
+        Ouvrir mon Dashboard Client
+      </a>
+    </div>
+  </div>
+</body>
+</html>"""
+
+    text_body = (
+        f"Bienvenue sur ScriptSentinel, {tenant_name} !\n\n"
+        f"Votre abonnement {plan_name} est désormais actif :\n"
+        f"- Quota boutiques : jusqu'à {max_stores} boutique(s)\n"
+        f"- Volume inclus : {runs_label}\n"
+        f"- Cadence minimale : {cadence_label}\n\n"
+        f"Accédez à votre Dashboard Client : {dashboard_url}\n"
+    )
+    return subject, html_body, text_body
+
+
 async def _default_resend_sender(params: dict[str, Any]) -> str | None:
     response = await resend.Emails.send_async(params)  # type: ignore[arg-type]
     if isinstance(response, dict):
@@ -287,9 +342,21 @@ class NotificationService:
         self, store: Store | None, tenant: Tenant | None
     ) -> str | None:
         if store and store.slack_webhook_url:
-            return store.slack_webhook_url.strip()
+            try:
+                return decrypt_optional_webhook(
+                    store.slack_webhook_url, secret_key=self._settings.secret_key
+                )
+            except ValueError:
+                logger.warning("store_slack_webhook_decrypt_failed", store_id=str(store.id))
+                return None
         if tenant and tenant.slack_webhook_url:
-            return tenant.slack_webhook_url.strip()
+            try:
+                return decrypt_optional_webhook(
+                    tenant.slack_webhook_url, secret_key=self._settings.secret_key
+                )
+            except ValueError:
+                logger.warning("tenant_slack_webhook_decrypt_failed", tenant_id=str(tenant.id))
+                return None
         if self._settings.default_slack_webhook_url:
             return self._settings.default_slack_webhook_url.strip()
         return None
@@ -347,7 +414,7 @@ class NotificationService:
                     error=str(exc),
                 )
 
-        # 2. Slack channel (strictly SSRF-guarded incoming webhook, redirects disabled)
+        # 2. Slack channel (strictly SSRF-guarded incoming webhook, redirects disabled, IP-pinned)
         slack_url = self._resolve_slack_webhook(store, tenant)
         if slack_url:
             try:
@@ -359,15 +426,25 @@ class NotificationService:
                     report_url=report_url,
                     store_name=store_name,
                 )
-                async with httpx.AsyncClient(
-                    timeout=10.0,
-                    follow_redirects=False,
-                    transport=self._http_transport,
-                ) as client:
-                    resp = await client.post(
+                if self._http_transport is not None:
+                    async with httpx.AsyncClient(
+                        timeout=10.0,
+                        follow_redirects=False,
+                        transport=self._http_transport,
+                    ) as client:
+                        resp = await self._ssrf_guard.safe_post(
+                            validated_webhook.normalized_url,
+                            json_body=payload,
+                            client=client,
+                            headers={"Content-Type": "application/json"},
+                            timeout=10.0,
+                        )
+                else:
+                    resp = await self._ssrf_guard.safe_post(
                         validated_webhook.normalized_url,
-                        json=payload,
+                        json_body=payload,
                         headers={"Content-Type": "application/json"},
+                        timeout=10.0,
                     )
                 if 200 <= resp.status_code < 300:
                     result.slack_sent = True
@@ -400,3 +477,122 @@ class NotificationService:
             result.incidents_notified = len(pending_incidents)
 
         return result
+
+    async def send_welcome_email(
+        self,
+        *,
+        tenant: Tenant,
+        plan_name: str,
+        max_stores: int,
+        monthly_runs: int | None,
+        check_interval_minutes: int,
+    ) -> tuple[bool, str | None]:
+        """Send an onboarding welcome email via Resend after paid subscription activation."""
+        recipient = (tenant.email or tenant.alert_email or "").strip()
+        if not recipient or not self._settings.resend_api_key:
+            return False, None
+
+        dashboard_url = f"{self._settings.frontend_url.rstrip('/')}/dashboard"
+        subject, html_body, text_body = build_welcome_email_html(
+            tenant_name=tenant.name,
+            plan_name=plan_name,
+            max_stores=max_stores,
+            monthly_runs=monthly_runs,
+            check_interval_minutes=check_interval_minutes,
+            dashboard_url=dashboard_url,
+        )
+        try:
+            resend.api_key = self._settings.resend_api_key
+            email_id = await self._email_sender(
+                {
+                    "from": self._settings.alert_from_email,
+                    "to": [recipient],
+                    "subject": subject,
+                    "html": html_body,
+                    "text": text_body,
+                }
+            )
+            logger.info(
+                "welcome_email_sent",
+                tenant_id=str(tenant.id),
+                recipient=recipient,
+                email_id=email_id,
+            )
+            return True, email_id
+        except Exception as exc:  # noqa: BLE001 — email errors must never break Stripe webhook
+            logger.warning(
+                "welcome_email_failed",
+                tenant_id=str(tenant.id),
+                recipient=recipient,
+                error=str(exc),
+            )
+            return False, None
+
+    async def send_magic_link_email(
+        self,
+        *,
+        email: str,
+        user_name: str,
+        magic_link_url: str,
+        ttl_minutes: int = 15,
+    ) -> tuple[bool, str | None]:
+        """Send a single-use passwordless sign-in / recovery email via Resend (or log in dev)."""
+        recipient = email.strip().lower()
+        if not recipient:
+            return False, None
+        if not self._settings.resend_api_key:
+            if self._settings.environment.strip().lower() != "production":
+                logger.info(
+                    "magic_link_dev_url",
+                    recipient=recipient,
+                    magic_link_url=magic_link_url,
+                    ttl_minutes=ttl_minutes,
+                )
+            else:
+                logger.warning("magic_link_email_skipped_no_resend_key", recipient=recipient)
+            return False, None
+
+        safe_name = html.escape(user_name or "Bonjour")
+        safe_url = html.escape(magic_link_url)
+        subject = "Votre lien de connexion ScriptSentinel (valable 15 min)"
+        html_body = f"""<!DOCTYPE html>
+<html lang="fr">
+<body style="margin:0;padding:24px;background:#0b1111;color:#eef5f1;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+  <div style="max-width:560px;margin:0 auto;background:#111c1b;border:1px solid #264139;border-radius:14px;padding:28px;">
+    <div style="font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#83f0bd;">ScriptSentinel</div>
+    <h1 style="margin:8px 0 12px;font-size:20px;color:#eef5f1;">Connexion à votre espace</h1>
+    <p style="margin:0 0 18px;font-size:14px;line-height:1.6;color:#b8c7c0;">
+      Bonjour {safe_name}, cliquez sur le bouton ci-dessous pour vous connecter ou réinitialiser votre accès.
+      Ce lien à usage unique expire dans <strong>{ttl_minutes} minutes</strong>.
+    </p>
+    <a href="{safe_url}" style="display:inline-block;background:#55d9a1;color:#082218;text-decoration:none;padding:12px 22px;border-radius:10px;font-weight:700;font-size:14px;">
+      Me connecter à ScriptSentinel
+    </a>
+    <p style="margin:20px 0 0;font-size:12px;color:#8ea198;">
+      Si vous n'êtes pas à l'origine de cette demande, ignorez simplement cet email.
+    </p>
+  </div>
+</body>
+</html>"""
+        text_body = (
+            f"Bonjour {user_name},\n\n"
+            f"Utilisez ce lien unique (valable {ttl_minutes} minutes) pour accéder à votre espace ScriptSentinel :\n"
+            f"{magic_link_url}\n\n"
+            "Si vous n'êtes pas à l'origine de cette demande, ignorez cet email.\n"
+        )
+        try:
+            resend.api_key = self._settings.resend_api_key
+            email_id = await self._email_sender(
+                {
+                    "from": self._settings.alert_from_email,
+                    "to": [recipient],
+                    "subject": subject,
+                    "html": html_body,
+                    "text": text_body,
+                }
+            )
+            logger.info("magic_link_email_sent", recipient=recipient, email_id=email_id)
+            return True, email_id
+        except Exception as exc:  # noqa: BLE001 — avoid leaking delivery details to caller
+            logger.warning("magic_link_email_failed", recipient=recipient, error=str(exc))
+            return False, None

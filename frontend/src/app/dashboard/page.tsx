@@ -17,6 +17,7 @@ import {
   Video,
 } from "lucide-react";
 import { AlertsStatusCard } from "@/components/dashboard/alerts-status-card";
+import { ApiKeysSettingsCard } from "@/components/dashboard/api-keys-settings-card";
 import { EvidenceVideoModal } from "@/components/dashboard/evidence-video-modal";
 import { TenantAuthPanel } from "@/components/tenant-auth-panel";
 import { Badge } from "@/components/ui/badge";
@@ -43,7 +44,11 @@ import {
   updateIncidentStatus,
   updateStore,
 } from "@/lib/api";
-import { setStoredApiKey, useApiKey } from "@/lib/auth-store";
+import {
+  clearAuthSession,
+  useApiKey,
+  useAuthSession,
+} from "@/lib/auth-store";
 import type {
   BillingSubscriptionStatus,
   IncidentItem,
@@ -64,6 +69,8 @@ type RunFilter = "all" | "healthy" | "bot_challenge" | "incident_detected";
 
 export default function ClientDashboardPage(): React.ReactElement {
   const apiKey = useApiKey();
+  const session = useAuthSession();
+  const isAuthenticated = session.authenticated || Boolean(apiKey);
   const [selectedPlan, setSelectedPlan] = useState<PlanTier>("starter");
 
   const [tenant, setTenant] = useState<TenantProfile | null>(null);
@@ -86,7 +93,7 @@ export default function ClientDashboardPage(): React.ReactElement {
   const [newSlackUrl, setNewSlackUrl] = useState("");
   const [addingStore, setAddingStore] = useState(false);
 
-  const loadWorkspace = useCallback(async (key: string) => {
+  const loadWorkspace = useCallback(async (key: string | null) => {
     setLoading(true);
     setBannerError(null);
     try {
@@ -106,34 +113,40 @@ export default function ClientDashboardPage(): React.ReactElement {
       const msg =
         err instanceof Error ? err.message : "Impossible de charger l'espace.";
       setBannerError(msg);
-      if (msg.toLowerCase().includes("api key")) {
-        setStoredApiKey(null);
+      if (
+        msg.toLowerCase().includes("api key") ||
+        msg.toLowerCase().includes("authentification requise")
+      ) {
+        clearAuthSession();
       }
     } finally {
       setLoading(false);
     }
   }, []);
 
-  const loadStoreDetails = useCallback(async (key: string, storeId: string) => {
-    try {
-      const [storeRuns, storeIncidents] = await Promise.all([
-        listStoreRuns(key, storeId, 20),
-        listStoreIncidents(key, storeId),
-      ]);
-      setRuns(storeRuns);
-      setIncidents(storeIncidents);
-    } catch (err) {
-      setBannerError(
-        err instanceof Error
-          ? err.message
-          : "Erreur lors du chargement des détails de la boutique."
-      );
-    }
-  }, []);
+  const loadStoreDetails = useCallback(
+    async (key: string | null, storeId: string) => {
+      try {
+        const [storeRuns, storeIncidents] = await Promise.all([
+          listStoreRuns(key, storeId, 20),
+          listStoreIncidents(key, storeId),
+        ]);
+        setRuns(storeRuns);
+        setIncidents(storeIncidents);
+      } catch (err) {
+        setBannerError(
+          err instanceof Error
+            ? err.message
+            : "Erreur lors du chargement des détails de la boutique."
+        );
+      }
+    },
+    []
+  );
 
   useEffect(() => {
-    if (apiKey) void loadWorkspace(apiKey);
-  }, [apiKey, loadWorkspace]);
+    if (isAuthenticated) void loadWorkspace(apiKey);
+  }, [isAuthenticated, apiKey, loadWorkspace]);
 
   useEffect(() => {
     const plan = new URLSearchParams(window.location.search).get("plan");
@@ -143,20 +156,20 @@ export default function ClientDashboardPage(): React.ReactElement {
   }, []);
 
   useEffect(() => {
-    if (apiKey && selectedStoreId) {
+    if (isAuthenticated && selectedStoreId) {
       void loadStoreDetails(apiKey, selectedStoreId);
     } else {
       setRuns([]);
       setIncidents([]);
     }
-  }, [apiKey, selectedStoreId, loadStoreDetails]);
+  }, [isAuthenticated, apiKey, selectedStoreId, loadStoreDetails]);
 
   const filteredRuns = useMemo(() => {
     if (runFilter === "all") return runs;
     return runs.filter((r) => r.status === runFilter);
   }, [runs, runFilter]);
 
-  if (!apiKey) {
+  if (!isAuthenticated) {
     return <TenantAuthPanel defaultPlan={selectedPlan} />;
   }
 
@@ -169,7 +182,7 @@ export default function ClientDashboardPage(): React.ReactElement {
 
   async function handleCreateStore(e: React.FormEvent): Promise<void> {
     e.preventDefault();
-    if (!apiKey) return;
+    if (!isAuthenticated) return;
     setBannerError(null);
     setBannerInfo(null);
     setAddingStore(true);
@@ -197,7 +210,7 @@ export default function ClientDashboardPage(): React.ReactElement {
   }
 
   async function handleTriggerAudit(store: StoreItem): Promise<void> {
-    if (!apiKey) return;
+    if (!isAuthenticated) return;
     setBannerError(null);
     setBannerInfo(`Lancement de l'audit avec consensus pour ${store.domain}…`);
     try {
@@ -214,7 +227,7 @@ export default function ClientDashboardPage(): React.ReactElement {
   }
 
   async function handleToggleActive(store: StoreItem): Promise<void> {
-    if (!apiKey) return;
+    if (!isAuthenticated) return;
     try {
       await updateStore(apiKey, store.id, { is_active: !store.is_active });
       await loadWorkspace(apiKey);
@@ -226,7 +239,7 @@ export default function ClientDashboardPage(): React.ReactElement {
   }
 
   async function handleDeleteStore(store: StoreItem): Promise<void> {
-    if (!apiKey) return;
+    if (!isAuthenticated) return;
     try {
       await deleteStore(apiKey, store.id);
       setBannerInfo(`Boutique ${store.domain} supprimée.`);
@@ -243,7 +256,7 @@ export default function ClientDashboardPage(): React.ReactElement {
     incidentId: string,
     nextStatus: "acknowledged" | "resolved"
   ): Promise<void> {
-    if (!apiKey) return;
+    if (!isAuthenticated) return;
     try {
       await updateIncidentStatus(apiKey, storeId, incidentId, nextStatus);
       await Promise.all([
@@ -260,11 +273,11 @@ export default function ClientDashboardPage(): React.ReactElement {
   }
 
   async function handleUpgrade(plan: PlanTier): Promise<void> {
-    if (!apiKey) return;
+    if (!isAuthenticated) return;
     setBannerError(null);
     try {
-      const session = await createCheckoutSession(apiKey, plan);
-      window.location.assign(session.checkout_url);
+      const checkoutSession = await createCheckoutSession(apiKey, plan);
+      window.location.assign(checkoutSession.checkout_url);
     } catch (err) {
       setBannerError(
         err instanceof Error
@@ -275,7 +288,7 @@ export default function ClientDashboardPage(): React.ReactElement {
   }
 
   async function handleBillingPortal(): Promise<void> {
-    if (!apiKey) return;
+    if (!isAuthenticated) return;
     setBannerError(null);
     try {
       const portal = await createPortalSession(apiKey);
@@ -878,6 +891,9 @@ export default function ClientDashboardPage(): React.ReactElement {
           )}
         </div>
       </div>
+
+      {/* Paramètres -> Clés API & Token CI */}
+      <ApiKeysSettingsCard apiKey={apiKey} />
 
       {evidenceRun && selectedStore ? (
         <EvidenceVideoModal

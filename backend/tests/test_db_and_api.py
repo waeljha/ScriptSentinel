@@ -305,7 +305,17 @@ def test_alembic_upgrade_and_downgrade_migrations(tmp_path: Path) -> None:
         run_cols = {
             row[1] for row in conn.execute("PRAGMA table_info('runs')").fetchall()
         }
-    assert {"tenants", "stores", "runs", "script_snapshots", "incidents", "flows"}.issubset(tables)
+    assert {
+        "tenants",
+        "stores",
+        "runs",
+        "script_snapshots",
+        "incidents",
+        "flows",
+        "users",
+        "user_sessions",
+        "api_keys",
+    }.issubset(tables)
     assert {"expires_at", "progress_step", "progress_percent", "partial_results"}.issubset(
         run_cols
     )

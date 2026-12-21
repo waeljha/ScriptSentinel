@@ -236,6 +236,25 @@ class PublicAuditGuard:
                 ),
             )
 
+    async def enforce_auth_rate_limit(
+        self,
+        *,
+        scope: str,
+        client_ip: str,
+        limit: int = 20,
+        window_seconds: int = 900,
+    ) -> None:
+        """Protect login and magic-link endpoints against credential stuffing and abuse."""
+        norm_ip = (client_ip or "unknown").strip().lower()
+        count = await self._increment_counter(
+            f"scriptsentinel:rl:auth:{scope}:{norm_ip}", window_seconds
+        )
+        if count > limit:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Trop de tentatives d'authentification. Réessayez dans quelques minutes.",
+            )
+
     async def find_recent_deduplicated_run(
         self,
         session: AsyncSession,
