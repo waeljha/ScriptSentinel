@@ -32,6 +32,7 @@ class TenantCreateRequest(BaseModel):
         default=None, max_length=320, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
     )
     slack_webhook_url: str | None = Field(default=None, max_length=2048)
+    turnstile_token: str | None = Field(default=None, max_length=4096)
 
 
 class TenantResponse(BaseModel):
@@ -45,8 +46,11 @@ class TenantResponse(BaseModel):
     max_stores: int
     check_interval_minutes: int
     subscription_status: str
+    payment_failed_at: datetime | None = None
+    grace_period_ends_at: datetime | None = None
     alert_email: str | None = None
     slack_webhook_url: str | None = None
+    resend_enabled: bool = False
     is_active: bool
     created_at: datetime
 
@@ -63,10 +67,21 @@ class TenantCreateResponse(TenantResponse):
 class PublicAuditCreateRequest(BaseModel):
     store_url: str = Field(min_length=8, max_length=2048)
     turnstile_token: str | None = Field(default=None, max_length=4096)
+    device_fingerprint: str | None = Field(default=None, max_length=128)
+    gpu_fingerprint: str | None = Field(default=None, max_length=128)
     wait: bool = Field(
         default=False,
         description="Deprecated and ignored on public endpoint (always runs asynchronously).",
     )
+
+
+class PublicTrialStatusResponse(BaseModel):
+    limit: int
+    used: bool
+    remaining_audits: int
+    existing_public_token: str | None = None
+    existing_store_domain: str | None = None
+    existing_report_url: str | None = None
 
 
 class PublicAuditCreateResponse(BaseModel):
@@ -337,6 +352,8 @@ class RunSummaryResponse(BaseModel):
     mobile_ssim_score: float | None = None
     desktop_ssim_score: float | None = None
     visual_anomaly_detected: bool
+    has_video_mobile: bool = False
+    has_video_desktop: bool = False
     started_at: datetime
     finished_at: datetime | None = None
     created_at: datetime
@@ -378,6 +395,13 @@ class BillingSubscriptionStatusResponse(BaseModel):
     active_stores: int
     total_stores: int
     check_interval_minutes: int
+    monthly_runs_used: int = 0
+    monthly_runs_limit: int | None = None
+    video_retention_days: int = 7
+    payment_failed_at: datetime | None = None
+    grace_period_ends_at: datetime | None = None
+    in_grace_period: bool = False
+    grace_period_expired: bool = False
     stripe_customer_id: str | None = None
     stripe_subscription_id: str | None = None
 
@@ -387,3 +411,4 @@ class BillingWebhookResponse(BaseModel):
     event_id: str
     event_type: str
     handled: bool
+    duplicate: bool = False

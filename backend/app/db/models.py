@@ -2,11 +2,12 @@
 
 Tables:
 - tenants: B2B merchant/agency accounts, API keys, plan quotas, Stripe customer references
-- stores: Monitored Shopify storefronts with SSIM visual baseline keys and check intervals
+- stores: Monitored storefronts/projects with SSIM visual baselines, check intervals, and CSP collector config
 - runs: Public and scheduled audit executions with telemetry, S3 artifact keys, and AI diagnosis
 - script_snapshots: Per-run observed script inventory with SHA-256 digests and 2027 deprecation flags
 - incidents: Confirmed anomalies with evidence JSONB and structured AI/deterministic remediation
 - flows: Self-healing winning checkout recipes persisted in JSONB per store domain
+- csp_violation_groups / csp_observed_pages / alert_destinations / github_integrations (in csp_models.py)
 """
 
 from __future__ import annotations
@@ -49,9 +50,32 @@ class PlanTier(StrEnum):
 PLAN_LIMITS: dict[PlanTier, tuple[int, int]] = {
     # (max_stores, min_check_interval_minutes)
     PlanTier.FREE: (1, 360),
-    PlanTier.STARTER: (1, 360),       # 39 EUR/mo — every 6h
-    PlanTier.PROFESSIONAL: (5, 60),   # 89 EUR/mo — every 1h
-    PlanTier.AGENCY: (25, 15),        # 229 EUR/mo — every 15m
+    PlanTier.STARTER: (1, 360),       # 39 EUR/mo HT — every 6h
+    PlanTier.PROFESSIONAL: (5, 60),   # 89 EUR/mo HT — every 1h
+    PlanTier.AGENCY: (10, 15),        # 229 EUR/mo HT — 10 stores, 1h default / 15m priority
+}
+
+PLAN_DEFAULT_INTERVAL_MINUTES: dict[PlanTier, int] = {
+    # Default cadence applied to newly added or upgraded stores
+    PlanTier.FREE: 360,
+    PlanTier.STARTER: 360,
+    PlanTier.PROFESSIONAL: 60,
+    PlanTier.AGENCY: 60,
+}
+
+PLAN_MONTHLY_RUNS: dict[PlanTier, int] = {
+    # Single dual-viewport journey per run; aligned with CX33 capacity & docs/API_CONTRACT.md
+    PlanTier.FREE: 20,
+    PlanTier.STARTER: 150,
+    PlanTier.PROFESSIONAL: 4000,
+    PlanTier.AGENCY: 10000,
+}
+
+PLAN_VIDEO_RETENTION_DAYS: dict[PlanTier, int] = {
+    PlanTier.FREE: 7,
+    PlanTier.STARTER: 14,
+    PlanTier.PROFESSIONAL: 30,
+    PlanTier.AGENCY: 90,
 }
 
 
@@ -105,6 +129,15 @@ class Tenant(Base):
     subscription_status: Mapped[str] = mapped_column(
         String(32), nullable=False, default=SubscriptionStatus.INACTIVE.value
     )
+    payment_failed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    grace_period_ends_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    welcome_email_sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     alert_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
     slack_webhook_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
@@ -125,7 +158,7 @@ class Tenant(Base):
 
 
 class Store(Base):
-    """Monitored Shopify store belonging to a tenant."""
+    """Monitored web application / storefront project belonging to a tenant."""
 
     __tablename__ = "stores"
     __table_args__ = (
@@ -148,6 +181,29 @@ class Store(Base):
 
     alert_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
     slack_webhook_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+
+    csp_ingest_token_hash: Mapped[str | None] = mapped_column(
+        String(64), nullable=True, unique=True, index=True
+    )
+    csp_ingest_token_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    csp_alert_threshold: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
+    csp_alert_cooldown_minutes: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=60, server_default="60"
+    )
+    csp_last_report_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    csp_total_reports_received: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    observed_csp_header: Mapped[str | None] = mapped_column(Text, nullable=True)
+    observed_csp_report_only_header: Mapped[str | None] = mapped_column(Text, nullable=True)
+    observed_reporting_endpoints: Mapped[str | None] = mapped_column(Text, nullable=True)
+    observed_csp_captured_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     baseline_mobile_screenshot_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
     baseline_desktop_screenshot_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
@@ -413,3 +469,61 @@ class CheckoutFlow(Base):
     )
 
     store: Mapped[Store | None] = relationship(back_populates="flows")
+
+
+class StripeWebhookEvent(Base):
+    """Idempotency ledger for processed Stripe webhook event IDs."""
+
+    __tablename__ = "stripe_webhook_events"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    event_id: Mapped[str] = mapped_column(String(128), nullable=False, unique=True, index=True)
+    event_type: Mapped[str] = mapped_column(String(128), nullable=False)
+    tenant_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    processed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow
+    )
+
+
+class PublicAuditTrial(Base):
+    """Persistent anti-abuse ledger enforcing 1 free demo audit per IP/GPU/device/cookie."""
+
+    __tablename__ = "public_audit_trials"
+    __table_args__ = (
+        Index("ix_public_audit_trials_ip_hash", "ip_hash"),
+        Index("ix_public_audit_trials_fp_hash", "fingerprint_hash"),
+        Index("ix_public_audit_trials_gpu_hash", "gpu_hash"),
+        Index("ix_public_audit_trials_cookie_hash", "cookie_token_hash"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("runs.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    public_token: Mapped[str] = mapped_column(String(64), nullable=False)
+    store_domain: Mapped[str] = mapped_column(String(255), nullable=False)
+    ip_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    fingerprint_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    gpu_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    cookie_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow
+    )
+
+
+from app.db.csp_models import (  # noqa: F401
+    AlertChannelType,
+    AlertDestination,
+    CspObservedPage,
+    CspTriageStatus,
+    CspViolationGroup,
+    GitHubIntegration,
+)

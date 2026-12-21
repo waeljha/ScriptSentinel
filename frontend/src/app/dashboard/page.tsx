@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   CreditCard,
   ExternalLink,
@@ -11,8 +12,23 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Shield,
   Trash2,
+  Video,
 } from "lucide-react";
+import { AlertsStatusCard } from "@/components/dashboard/alerts-status-card";
+import { EvidenceVideoModal } from "@/components/dashboard/evidence-video-modal";
+import { TenantAuthPanel } from "@/components/tenant-auth-panel";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import {
   createCheckoutSession,
   createPortalSession,
@@ -43,17 +59,8 @@ import {
   severityLabel,
   statusLabel,
 } from "@/lib/utils";
-import { TenantAuthPanel } from "@/components/tenant-auth-panel";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+
+type RunFilter = "all" | "healthy" | "bot_challenge" | "incident_detected";
 
 export default function ClientDashboardPage(): React.ReactElement {
   const apiKey = useApiKey();
@@ -66,6 +73,8 @@ export default function ClientDashboardPage(): React.ReactElement {
   const [selectedStoreId, setSelectedStoreId] = useState<string | null>(null);
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [incidents, setIncidents] = useState<IncidentItem[]>([]);
+  const [runFilter, setRunFilter] = useState<RunFilter>("all");
+  const [evidenceRun, setEvidenceRun] = useState<RunSummary | null>(null);
 
   const [loading, setLoading] = useState(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
@@ -108,7 +117,7 @@ export default function ClientDashboardPage(): React.ReactElement {
   const loadStoreDetails = useCallback(async (key: string, storeId: string) => {
     try {
       const [storeRuns, storeIncidents] = await Promise.all([
-        listStoreRuns(key, storeId, 15),
+        listStoreRuns(key, storeId, 20),
         listStoreIncidents(key, storeId),
       ]);
       setRuns(storeRuns);
@@ -123,9 +132,7 @@ export default function ClientDashboardPage(): React.ReactElement {
   }, []);
 
   useEffect(() => {
-    if (apiKey) {
-      void loadWorkspace(apiKey);
-    }
+    if (apiKey) void loadWorkspace(apiKey);
   }, [apiKey, loadWorkspace]);
 
   useEffect(() => {
@@ -144,12 +151,13 @@ export default function ClientDashboardPage(): React.ReactElement {
     }
   }, [apiKey, selectedStoreId, loadStoreDetails]);
 
+  const filteredRuns = useMemo(() => {
+    if (runFilter === "all") return runs;
+    return runs.filter((r) => r.status === runFilter);
+  }, [runs, runFilter]);
+
   if (!apiKey) {
-    return (
-      <div className="px-4">
-        <TenantAuthPanel defaultPlan={selectedPlan} />
-      </div>
-    );
+    return <TenantAuthPanel defaultPlan={selectedPlan} />;
   }
 
   const selectedStore =
@@ -195,7 +203,7 @@ export default function ClientDashboardPage(): React.ReactElement {
     try {
       const res = await triggerStoreAudit(apiKey, store.id, false);
       setBannerInfo(
-        `Audit démarré pour ${store.domain} — rapport disponible sous /audit/${res.public_token}.`
+        `Audit démarré pour ${store.domain} (run ${res.run_id.slice(0, 8)}).`
       );
       await loadStoreDetails(apiKey, store.id);
     } catch (err) {
@@ -281,17 +289,32 @@ export default function ClientDashboardPage(): React.ReactElement {
     }
   }
 
+  const subStatusTone =
+    subscription?.subscription_status === "active"
+      ? "success"
+      : subscription?.in_grace_period
+        ? "warning"
+        : subscription?.grace_period_expired ||
+            subscription?.subscription_status === "canceled"
+          ? "danger"
+          : "info";
+
   return (
-    <div className="mx-auto max-w-7xl space-y-8 px-4 py-10 sm:px-6 lg:px-8">
+    <div className="space-y-5">
       {/* Header */}
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
-          <h1 className="font-serif text-3xl font-normal tracking-tight text-[#12141c] sm:text-4xl">
+          <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.9px] text-[#8b95ad]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#57d6a8] shadow-[0_0_9px_rgba(87,214,168,0.8)]" />
+            Espace client <span className="text-[#58637a]">/</span> Surveillance
+            continue
+          </div>
+          <h1 className="mt-2 font-display text-3xl font-bold tracking-[-0.04em] text-[#f3f4fa]">
             Dashboard Client {tenant ? `— ${tenant.name}` : ""}
           </h1>
-          <p className="mt-1 text-sm text-[#5b6275]">
-            Surveillance continue 24/7, historique des preuves WebM et gestion
-            des incidents.
+          <p className="mt-1 text-xs text-[#8790a7]">
+            Surveillance continue 24/7, preuves vidéo .webm privées et alertes
+            d&apos;incidents confirmés.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -301,110 +324,165 @@ export default function ClientDashboardPage(): React.ReactElement {
             onClick={() => void loadWorkspace(apiKey)}
             disabled={loading}
           >
-            <RefreshCw className="h-4 w-4" />
+            <RefreshCw className="h-3.5 w-3.5" />
             Actualiser
           </Button>
           {subscription?.stripe_customer_id ? (
             <Button variant="outline" size="sm" onClick={handleBillingPortal}>
-              <CreditCard className="h-4 w-4" />
+              <CreditCard className="h-3.5 w-3.5" />
               Portail Stripe
             </Button>
           ) : null}
         </div>
       </div>
 
+      {/* Grace Period Banners */}
+      {subscription?.in_grace_period && subscription.grace_period_ends_at ? (
+        <div
+          role="alert"
+          className="ss-panel flex flex-col justify-between gap-3 border-[#f3c575]/35 bg-[#a97a2a]/12 p-4 text-xs text-[#f3c575] sm:flex-row sm:items-center"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <div>
+              <div className="font-semibold">
+                Échec de paiement — période de grâce de 7 jours active
+              </div>
+              <p className="mt-0.5 text-[11px] opacity-85">
+                Surveillance et accès aux preuves actifs jusqu&apos;au{" "}
+                <strong>
+                  {formatDateTime(subscription.grace_period_ends_at)}
+                </strong>
+                .
+              </p>
+            </div>
+          </div>
+          {subscription.stripe_customer_id ? (
+            <Button variant="outline" size="sm" onClick={handleBillingPortal}>
+              Mettre à jour la carte
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {subscription?.grace_period_expired ? (
+        <div
+          role="alert"
+          className="ss-alert-panel flex flex-col justify-between gap-3 border-[#fb8294]/40 p-4 text-xs text-[#ffd5dc] sm:flex-row sm:items-center"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#fb8294]" />
+            <div>
+              <div className="font-semibold">
+                Période de grâce expirée — nouveaux audits suspendus
+              </div>
+              <p className="mt-0.5 text-[11px] text-[#f8b2be]">
+                Historique et preuves .webm consultables en lecture seule.
+              </p>
+            </div>
+          </div>
+          {subscription.stripe_customer_id ? (
+            <Button variant="danger" size="sm" onClick={handleBillingPortal}>
+              Régulariser sur Stripe
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
       {bannerError ? (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800"
+          className="flex items-start gap-2.5 rounded-[14px] border border-[#fb8294]/30 bg-[#c2405c]/15 p-3.5 text-xs text-[#f8b2be]"
         >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#fb8294]" />
           <span>{bannerError}</span>
         </div>
       ) : null}
 
       {bannerInfo ? (
-        <div className="flex items-start gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
-          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+        <div className="flex items-start gap-2.5 rounded-[14px] border border-[#56d6a8]/30 bg-[#2fa67e]/15 p-3.5 text-xs text-[#b5f2db]">
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#6de0b5]" />
           <span>{bannerInfo}</span>
         </div>
       ) : null}
 
-      {/* KPI & Stripe Plan Strip */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card>
-          <CardContent className="pt-6">
-            <div className="text-xs font-medium uppercase tracking-wide text-[#5b6275]">
-              Offre &amp; Abonnement
-            </div>
-            <div className="mt-2 flex items-center justify-between">
-              <span className="font-serif text-2xl capitalize text-[#12141c]">
-                {tenant?.plan ?? "—"}
-              </span>
-              <Badge
-                tone={
-                  tenant?.subscription_status === "active" ? "success" : "info"
-                }
-              >
-                {tenant?.subscription_status ?? "inactive"}
-              </Badge>
-            </div>
-          </CardContent>
-        </Card>
+      {/* KPI Strip */}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="ss-panel p-4">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-[#929bb0]">
+            Offre &amp; Abonnement
+          </div>
+          <div className="mt-2.5 flex items-center justify-between gap-2">
+            <span className="font-display text-2xl font-bold capitalize text-[#f1f3fa]">
+              {tenant?.plan ?? "—"}
+            </span>
+            <Badge tone={subStatusTone}>
+              {subscription?.subscription_status ??
+                tenant?.subscription_status ??
+                "inactive"}
+            </Badge>
+          </div>
+        </div>
 
-        <Card>
-          <CardContent className="pt-6">
-            <div className="text-xs font-medium uppercase tracking-wide text-[#5b6275]">
-              Quota Boutiques
-            </div>
-            <div className="mt-2 font-serif text-2xl text-[#12141c]">
+        <div className="ss-panel p-4">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-[#929bb0]">
+            Quota Boutiques
+          </div>
+          <div className="mt-2.5 flex items-baseline justify-between">
+            <span className="font-display text-2xl font-bold text-[#f1f3fa]">
               {stores.length} / {tenant?.max_stores ?? 1}
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="pt-6">
-            <div className="text-xs font-medium uppercase tracking-wide text-[#5b6275]">
-              Cadence Planifiée
-            </div>
-            <div className="mt-2 font-serif text-2xl text-[#12141c]">
+            </span>
+            <span className="text-[11px] text-[#7e899f]">
               {tenant
                 ? formatIntervalLabel(tenant.check_interval_minutes)
                 : "—"}
-            </div>
-          </CardContent>
-        </Card>
+            </span>
+          </div>
+        </div>
 
-        <Card>
-          <CardContent className="pt-6">
-            <div className="text-xs font-medium uppercase tracking-wide text-[#5b6275]">
-              Incidents Ouverts
-            </div>
-            <div className="mt-2 flex items-center justify-between">
-              <span className="font-serif text-3xl text-[#12141c]">
-                {totalOpenIncidents}
-              </span>
-              <Badge tone={totalOpenIncidents > 0 ? "danger" : "success"}>
-                {totalOpenIncidents > 0 ? "Action requise" : "Tout est sain"}
-              </Badge>
-            </div>
-          </CardContent>
-        </Card>
+        <div className="ss-panel p-4">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-[#929bb0]">
+            Runs ce mois-ci
+          </div>
+          <div className="mt-2.5 flex items-baseline justify-between">
+            <span className="font-display text-2xl font-bold text-[#f1f3fa]">
+              {subscription?.monthly_runs_used ?? 0}
+              {subscription?.monthly_runs_limit
+                ? ` / ${subscription.monthly_runs_limit.toLocaleString("fr-FR")}`
+                : ""}
+            </span>
+            <span className="text-[11px] text-[#7e899f]">
+              Vidéo {subscription?.video_retention_days ?? 7} j
+            </span>
+          </div>
+        </div>
+
+        <div className="ss-panel p-4">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-[#929bb0]">
+            Incidents Ouverts
+          </div>
+          <div className="mt-2.5 flex items-center justify-between">
+            <span className="font-display text-2xl font-bold text-[#f1f3fa]">
+              {totalOpenIncidents}
+            </span>
+            <Badge tone={totalOpenIncidents > 0 ? "danger" : "success"}>
+              {totalOpenIncidents > 0 ? "Action requise" : "Tout est sain"}
+            </Badge>
+          </div>
+        </div>
       </div>
 
-      {/* Stripe Upgrade Bar */}
-      <div className="bg-wren-lavender rounded-3xl p-6 shadow-soft">
+      {/* Stripe Self-Serve Bar */}
+      <div className="ss-alert-panel p-5">
         <div className="flex flex-col items-start justify-between gap-4 lg:flex-row lg:items-center">
           <div>
-            <div className="font-serif text-xl text-[#12141c]">
-              Passez à une surveillance plus fréquente avec Stripe Billing
+            <div className="font-display text-base font-bold text-[#f3f4fa]">
+              Abonnements self-serve Stripe Billing
             </div>
-            <div className="mt-0.5 text-xs text-[#3f475e]">
-              Starter 39 €/mois HT (1 boutique • 6 h • 150 runs/mois • vidéo 14 j)
-              • Professional 89 €/mois HT (5 boutiques • 1 h • 4 000 runs/mois •
-              vidéo 30 j) • Agency 229 €/mois HT (25 boutiques • 15 min •
-              75 000 runs/mois • vidéo 90 j)
+            <div className="mt-1 text-[11px] text-[#a5acc0]">
+              Starter 39 €/mois HT (1 boutique • 6 h) • Professional 89 €/mois
+              HT (5 boutiques • 1 h) • Agency 229 €/mois HT (10 boutiques • 1 h
+              / 15 min prioritaire)
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -434,12 +512,12 @@ export default function ClientDashboardPage(): React.ReactElement {
       </div>
 
       {/* Main Grid */}
-      <div className="grid gap-6 lg:grid-cols-3">
-        <div className="space-y-6">
+      <div className="grid gap-4 lg:grid-cols-3">
+        <div className="space-y-4">
           <Card>
             <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <Plus className="h-4 w-4 text-indigo-500" />
+              <CardTitle className="flex items-center gap-2 text-sm">
+                <Plus className="h-4 w-4 text-[#83f0bd]" />
                 Ajouter une boutique Shopify
               </CardTitle>
               <CardDescription>
@@ -447,7 +525,7 @@ export default function ClientDashboardPage(): React.ReactElement {
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <form onSubmit={handleCreateStore} className="space-y-3">
+              <form onSubmit={handleCreateStore} className="space-y-2.5">
                 <Input
                   placeholder="Nom (ex: Boutique France)"
                   value={newName}
@@ -471,12 +549,10 @@ export default function ClientDashboardPage(): React.ReactElement {
                   value={newSlackUrl}
                   onChange={(e) => setNewSlackUrl(e.target.value)}
                 />
-                <Button
-                  type="submit"
-                  disabled={addingStore}
-                  className="w-full"
-                >
-                  {addingStore ? "Validation & ajout…" : "Activer la surveillance"}
+                <Button type="submit" disabled={addingStore} className="w-full">
+                  {addingStore
+                    ? "Validation & ajout…"
+                    : "Activer la surveillance"}
                 </Button>
               </form>
             </CardContent>
@@ -484,13 +560,13 @@ export default function ClientDashboardPage(): React.ReactElement {
 
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">
-                Mes boutiques ({stores.length})
+              <CardTitle className="text-sm">
+                Boutiques surveillées ({stores.length})
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-2">
               {stores.length === 0 ? (
-                <p className="text-sm text-[#5b6275]">
+                <p className="text-xs text-[#7e899f]">
                   Aucune boutique enregistrée pour le moment.
                 </p>
               ) : (
@@ -502,24 +578,28 @@ export default function ClientDashboardPage(): React.ReactElement {
                       key={store.id}
                       type="button"
                       onClick={() => setSelectedStoreId(store.id)}
-                      className={`w-full rounded-2xl border p-3.5 text-left transition-all ${
+                      className={`w-full rounded-[14px] border p-3 text-left transition-all ${
                         active
-                          ? "border-indigo-300 bg-indigo-50/50"
-                          : "border-slate-200/80 hover:bg-slate-50/80"
+                          ? "border-[#83f0bd]/35 bg-[#45d6a0]/12"
+                          : "border-[var(--line)] bg-white/[0.02] hover:border-[var(--line-hi)]"
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="truncate font-semibold text-[#12141c]">
+                        <span className="truncate text-xs font-semibold text-[#edf0f9]">
                           {store.name}
                         </span>
                         <Badge tone={st.tone}>{st.label}</Badge>
                       </div>
-                      <div className="mt-1 flex items-center justify-between text-xs text-[#5b6275]">
+                      <div className="mt-1 flex items-center justify-between text-[11px] text-[#7e899f]">
                         <span className="truncate">{store.domain}</span>
                         <span>
-                          {store.open_incidents_count > 0
-                            ? `${store.open_incidents_count} incident(s)`
-                            : formatIntervalLabel(store.check_interval_minutes)}
+                          {!store.is_active
+                            ? "En pause"
+                            : store.open_incidents_count > 0
+                              ? `${store.open_incidents_count} incident(s)`
+                              : formatIntervalLabel(
+                                  store.check_interval_minutes
+                                )}
                         </span>
                       </div>
                     </button>
@@ -528,15 +608,22 @@ export default function ClientDashboardPage(): React.ReactElement {
               )}
             </CardContent>
           </Card>
+
+          <AlertsStatusCard
+            tenant={tenant}
+            selectedStore={selectedStore}
+            incidents={incidents}
+          />
         </div>
 
-        {/* Selected Store Details */}
-        <div className="space-y-6 lg:col-span-2">
+        {/* Selected Store Runs & Incidents */}
+        <div className="space-y-4 lg:col-span-2">
           {!selectedStore ? (
             <Card>
-              <CardContent className="py-16 text-center text-sm text-[#5b6275]">
+              <CardContent className="py-14 text-center text-xs text-[#8992aa]">
                 Ajoutez votre première boutique Shopify pour démarrer la
-                surveillance synthétique.
+                surveillance synthétique et consulter vos runs &amp; preuves
+                .webm.
               </CardContent>
             </Card>
           ) : (
@@ -545,7 +632,7 @@ export default function ClientDashboardPage(): React.ReactElement {
                 <CardHeader>
                   <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
                     <div>
-                      <CardTitle className="font-serif text-2xl font-normal">
+                      <CardTitle className="font-display text-xl font-bold text-[#f3f4fa]">
                         {selectedStore.name}
                       </CardTitle>
                       <CardDescription>
@@ -558,6 +645,13 @@ export default function ClientDashboardPage(): React.ReactElement {
                       </CardDescription>
                     </div>
                     <div className="flex flex-wrap gap-2">
+                      <Link
+                        href={`/csp?store=${encodeURIComponent(selectedStore.id)}`}
+                        className="inline-flex items-center gap-1.5 rounded-[11px] border border-[#83f0bd]/25 bg-[#2fa67e]/15 px-3 py-1.5 text-xs font-semibold text-[#b5f2db] transition-colors hover:bg-[#2fa67e]/25 hover:text-white"
+                      >
+                        <Shield className="h-3.5 w-3.5" />
+                        Monitoring CSP
+                      </Link>
                       <Button
                         variant="primary"
                         size="sm"
@@ -578,6 +672,7 @@ export default function ClientDashboardPage(): React.ReactElement {
                         variant="danger"
                         size="sm"
                         onClick={() => void handleDeleteStore(selectedStore)}
+                        aria-label={`Supprimer ${selectedStore.name}`}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </Button>
@@ -586,17 +681,126 @@ export default function ClientDashboardPage(): React.ReactElement {
                 </CardHeader>
               </Card>
 
-              {/* Incidents Panel */}
               <Card>
                 <CardHeader>
-                  <CardTitle className="text-base">
-                    Incidents détectés ({incidents.length})
+                  <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                    <CardTitle className="text-sm">
+                      Exécutions &amp; preuves WebM ({filteredRuns.length})
+                    </CardTitle>
+                    <div className="ss-glass inline-flex flex-wrap gap-1 rounded-[11px] p-1">
+                      {(
+                        [
+                          ["all", "Tous"],
+                          ["healthy", "Normal"],
+                          ["bot_challenge", "bot_challenge"],
+                          ["incident_detected", "Incident"],
+                        ] as const
+                      ).map(([filterKey, label]) => (
+                        <button
+                          key={filterKey}
+                          type="button"
+                          onClick={() => setRunFilter(filterKey)}
+                          className={`rounded-[8px] px-2.5 py-1 text-[10px] font-semibold transition-all ${
+                            runFilter === filterKey
+                              ? "bg-[#9379ff]/20 text-[#e5e1ff]"
+                              : "text-[#818ba2] hover:text-white"
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </CardHeader>
+                <CardContent>
+                  {filteredRuns.length === 0 ? (
+                    <p className="text-xs text-[#7e899f]">
+                      {runs.length === 0
+                        ? "Aucun run exécuté. Cliquez sur « Lancer un audit » pour établir votre baseline SSIM & SHA-256."
+                        : "Aucun run ne correspond à ce filtre de statut."}
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-[#a3afd3]/10 text-[9px] font-bold uppercase tracking-wider text-[#6f7991]">
+                            <th className="py-2.5 pr-3">Date</th>
+                            <th className="px-3 py-2.5">Statut</th>
+                            <th className="px-3 py-2.5">Tags 2027</th>
+                            <th className="px-3 py-2.5">SSIM Mobile</th>
+                            <th className="py-2.5 pl-3 text-right">
+                              Preuves .webm
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#a3afd3]/8">
+                          {filteredRuns.map((run) => {
+                            const rst = statusLabel(run.status);
+                            const hasVideo =
+                              Boolean(run.has_video_mobile) ||
+                              Boolean(run.has_video_desktop) ||
+                              run.status === "incident_detected";
+                            return (
+                              <tr key={run.id}>
+                                <td className="py-3 pr-3 text-[#c9d0df]">
+                                  {formatDateTime(run.started_at)}
+                                </td>
+                                <td className="px-3 py-3">
+                                  <Badge tone={rst.tone}>{rst.label}</Badge>
+                                </td>
+                                <td className="px-3 py-3 font-semibold text-[#e1e4ee]">
+                                  {run.deprecated_script_tags_count}
+                                </td>
+                                <td className="px-3 py-3 text-[#a5acc0]">
+                                  {run.mobile_ssim_score !== null
+                                    ? `${(run.mobile_ssim_score * 100).toFixed(1)}%`
+                                    : "Baseline"}
+                                </td>
+                                <td className="py-3 pl-3 text-right">
+                                  <div className="flex items-center justify-end gap-2">
+                                    {hasVideo ? (
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => setEvidenceRun(run)}
+                                      >
+                                        <Video className="h-3.5 w-3.5 text-[#83f0bd]" />
+                                        Preuve .webm
+                                      </Button>
+                                    ) : (
+                                      <span className="text-[10px] text-[#68728b]">
+                                        Purge saine
+                                      </span>
+                                    )}
+                                    <Link
+                                      href={`/audit/${encodeURIComponent(run.public_token)}`}
+                                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#83dff0] hover:text-white"
+                                    >
+                                      Rapport{" "}
+                                      <ExternalLink className="h-3 w-3" />
+                                    </Link>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-sm">
+                    Incidents confirmés ({incidents.length})
                   </CardTitle>
                 </CardHeader>
-                <CardContent className="space-y-3">
+                <CardContent className="space-y-2.5">
                   {incidents.length === 0 ? (
-                    <p className="text-sm text-[#5b6275]">
-                      Aucun incident enregistré sur cette boutique.
+                    <p className="text-xs text-[#7e899f]">
+                      Aucun incident confirmé enregistré sur cette boutique.
                     </p>
                   ) : (
                     incidents.map((inc) => {
@@ -604,7 +808,7 @@ export default function ClientDashboardPage(): React.ReactElement {
                       return (
                         <div
                           key={inc.id}
-                          className="flex flex-col justify-between gap-3 rounded-2xl border border-slate-200/80 bg-slate-50/50 p-4 sm:flex-row sm:items-center"
+                          className="flex flex-col justify-between gap-3 rounded-[14px] border border-[var(--line)] bg-white/[0.025] p-3.5 sm:flex-row sm:items-center"
                         >
                           <div className="space-y-1">
                             <div className="flex flex-wrap items-center gap-2">
@@ -620,14 +824,14 @@ export default function ClientDashboardPage(): React.ReactElement {
                               >
                                 {inc.status}
                               </Badge>
-                              <span className="text-xs text-slate-400">
+                              <span className="text-[11px] text-[#7e899f]">
                                 {formatDateTime(inc.created_at)}
                               </span>
                             </div>
-                            <div className="font-semibold text-[#12141c]">
+                            <div className="text-xs font-semibold text-[#edf0f9]">
                               {inc.title}
                             </div>
-                            <p className="text-xs text-[#5b6275]">
+                            <p className="text-[11px] text-[#8791a9]">
                               {inc.description}
                             </p>
                           </div>
@@ -670,74 +874,20 @@ export default function ClientDashboardPage(): React.ReactElement {
                   )}
                 </CardContent>
               </Card>
-
-              {/* Historical Runs Table */}
-              <Card>
-                <CardHeader>
-                  <CardTitle className="text-base">
-                    Historique des exécutions ({runs.length})
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  {runs.length === 0 ? (
-                    <p className="text-sm text-[#5b6275]">
-                      Aucun run exécuté. Cliquez sur « Lancer un audit » pour
-                      établir votre baseline SSIM &amp; SHA-256.
-                    </p>
-                  ) : (
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left text-sm">
-                        <thead>
-                          <tr className="border-b border-slate-200/80 text-xs uppercase text-[#5b6275]">
-                            <th className="py-2.5 pr-3">Date</th>
-                            <th className="px-3 py-2.5">Statut</th>
-                            <th className="px-3 py-2.5">Script Tags 2027</th>
-                            <th className="px-3 py-2.5">SSIM Mobile</th>
-                            <th className="pl-3 py-2.5 text-right">Rapport</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                          {runs.map((run) => {
-                            const rst = statusLabel(run.status);
-                            return (
-                              <tr key={run.id}>
-                                <td className="py-3 pr-3 text-xs text-[#5b6275]">
-                                  {formatDateTime(run.started_at)}
-                                </td>
-                                <td className="px-3 py-3">
-                                  <Badge tone={rst.tone}>{rst.label}</Badge>
-                                </td>
-                                <td className="px-3 py-3 text-xs font-medium">
-                                  {run.deprecated_script_tags_count}
-                                </td>
-                                <td className="px-3 py-3 text-xs">
-                                  {run.mobile_ssim_score !== null
-                                    ? `${(run.mobile_ssim_score * 100).toFixed(1)}%`
-                                    : "Baseline"}
-                                </td>
-                                <td className="pl-3 py-3 text-right">
-                                  <Link
-                                    href={`/audit/${encodeURIComponent(
-                                      run.public_token
-                                    )}`}
-                                    className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:underline"
-                                  >
-                                    Voir <ExternalLink className="h-3 w-3" />
-                                  </Link>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
             </>
           )}
         </div>
       </div>
+
+      {evidenceRun && selectedStore ? (
+        <EvidenceVideoModal
+          apiKey={apiKey}
+          storeId={selectedStore.id}
+          storeName={selectedStore.name}
+          run={evidenceRun}
+          onClose={() => setEvidenceRun(null)}
+        />
+      ) : null}
     </div>
   );
 }

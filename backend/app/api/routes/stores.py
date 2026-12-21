@@ -35,6 +35,7 @@ from app.api.schemas import (
 from app.api.security import generate_public_token
 from app.config import Settings, get_settings
 from app.db.models import (
+    PLAN_DEFAULT_INTERVAL_MINUTES,
     PLAN_LIMITS,
     AuditRun,
     Incident,
@@ -47,6 +48,12 @@ from app.db.models import (
 from app.db.session import get_db_manager
 from app.scanner.ssrf_guard import SSRFGuard
 from app.services.audit_pipeline import AuditPipeline
+from app.services.billing_quotas import (
+    check_tenant_run_eligibility,
+    enforce_grace_period_if_expired,
+    is_grace_period_expired,
+)
+from app.services.csp_collector import ensure_store_csp_token
 from app.services.storage import S3StorageClient
 from app.worker.tasks import execute_audit_run_task
 
@@ -83,11 +90,13 @@ def _clamp_interval_for_tenant(requested: int | None, tenant: Tenant) -> int:
     try:
         plan_enum = PlanTier(tenant.plan)
         min_allowed = PLAN_LIMITS[plan_enum][1]
+        default_interval = PLAN_DEFAULT_INTERVAL_MINUTES[plan_enum]
     except ValueError:
         min_allowed = tenant.check_interval_minutes
+        default_interval = tenant.check_interval_minutes
     effective_min = min(min_allowed, tenant.check_interval_minutes)
     if requested is None:
-        return tenant.check_interval_minutes
+        return max(default_interval, effective_min)
     return max(requested, effective_min)
 
 
@@ -130,8 +139,20 @@ async def create_store(
     tenant: Annotated[Tenant, Depends(get_current_tenant)],
     session: Annotated[AsyncSession, Depends(db_session_dep)],
     ssrf_guard: Annotated[SSRFGuard, Depends(get_ssrf_guard)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> StoreResponse:
-    """Register a new Shopify store for continuous monitoring (enforces SSRF & plan quota)."""
+    """Register a new Shopify store for continuous monitoring (enforces SSRF, grace, & plan quota)."""
+    if await enforce_grace_period_if_expired(session, tenant):
+        await session.commit()
+    if is_grace_period_expired(tenant):
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail=(
+                "La période de grâce de 7 jours après échec de paiement a expiré. "
+                "Mettez à jour votre moyen de paiement via le portail Stripe pour ajouter une boutique."
+            ),
+        )
+
     # 1. Enforce plan store limit
     current_count = int(
         (
@@ -177,6 +198,7 @@ async def create_store(
         alert_email=payload.alert_email.strip().lower() if payload.alert_email else None,
         slack_webhook_url=validated_slack,
     )
+    ensure_store_csp_token(store, settings=settings)
     session.add(store)
     await session.commit()
     await session.refresh(store)
@@ -344,7 +366,29 @@ async def trigger_store_audit(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> PublicAuditCreateResponse:
     """Trigger an on-demand audit for a monitored store (consensus + SSIM + SHA-256 diff)."""
+    if payload.wait and settings.environment.strip().lower() == "production":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Le mode synchrone (wait=true) est désactivé en production. "
+                "Lancez l'audit en mode asynchrone (wait=false) et consultez son avancement."
+            ),
+        )
+
     store = await _get_owned_store(session, store_id=store_id, tenant_id=tenant.id)
+
+    eligibility = await check_tenant_run_eligibility(session, tenant)
+    if not eligibility.allowed:
+        await session.commit()
+        err_status = (
+            status.HTTP_402_PAYMENT_REQUIRED
+            if is_grace_period_expired(tenant)
+            else status.HTTP_429_TOO_MANY_REQUESTS
+        )
+        raise HTTPException(
+            status_code=err_status,
+            detail=eligibility.reason or "Quota or billing status prevents launching this audit.",
+        )
 
     now = datetime.now(UTC)
     expires_at = now + timedelta(days=settings.public_audit_token_ttl_days)
@@ -435,7 +479,15 @@ async def list_store_runs(
         .offset(offset)
     )
     rows = (await session.execute(stmt)).scalars().all()
-    return [RunSummaryResponse.model_validate(r) for r in rows]
+    return [
+        RunSummaryResponse.model_validate(r).model_copy(
+            update={
+                "has_video_mobile": bool(r.video_mobile_key),
+                "has_video_desktop": bool(r.video_desktop_key),
+            }
+        )
+        for r in rows
+    ]
 
 
 @router.get("/{store_id}/runs/{run_id}", response_model=PublicAuditReportResponse)

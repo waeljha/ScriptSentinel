@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, cast
 
 import structlog
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
@@ -31,11 +31,12 @@ from app.api.schemas import (
     PublicAuditCreateResponse,
     PublicAuditPartialResults,
     PublicAuditReportResponse,
+    PublicTrialStatusResponse,
     ScriptSnapshotResponse,
 )
 from app.api.security import generate_public_token
 from app.config import Settings, get_settings
-from app.db.models import AuditRun, RunTrigger, Tenant
+from app.db.models import AuditRun, PlanTier, RunTrigger, SubscriptionStatus, Tenant
 from app.db.session import get_db_manager
 from app.scanner.analyzer import deduplicate_deprecated_script_tags
 from app.scanner.models import (
@@ -47,12 +48,21 @@ from app.scanner.models import (
 )
 from app.scanner.ssrf_guard import SSRFGuard, classify_third_party, is_native_shopify_domain
 from app.services.audit_pipeline import AuditPipeline
+from app.services.billing_quotas import check_tenant_run_eligibility
 from app.services.public_audit_guard import (
     PublicAuditGuard,
     extract_client_ip,
     is_public_audit_expired,
 )
 from app.services.storage import S3StorageClient
+from app.services.trial_guard import (
+    FreeTrialExhaustedError,
+    extract_verified_cookie_hash,
+    find_existing_trial,
+    issue_signed_trial_cookie,
+    record_trial_claim,
+    set_trial_cookie,
+)
 from app.worker.tasks import execute_audit_run_task
 
 logger = structlog.get_logger(__name__)
@@ -339,6 +349,62 @@ async def build_audit_report_response(
     )
 
 
+def _is_paid_active_tenant(tenant: Tenant | None) -> bool:
+    """Only active/trialing paid subscribers may bypass the anonymous 1-audit free trial cap."""
+    if tenant is None:
+        return False
+    return tenant.plan != PlanTier.FREE.value and tenant.subscription_status in {
+        SubscriptionStatus.ACTIVE.value,
+        SubscriptionStatus.TRIALING.value,
+    }
+
+
+@router.get("/trial-status", response_model=PublicTrialStatusResponse)
+async def get_public_trial_status(
+    request: Request,
+    session: Annotated[AsyncSession, Depends(db_session_dep)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    caller_tenant: Annotated[Tenant | None, Depends(get_optional_tenant)] = None,
+) -> PublicTrialStatusResponse:
+    """Check whether the current visitor still has their 1 free Shopify demo audit."""
+    limit = max(1, settings.public_audit_free_trial_limit)
+    if _is_paid_active_tenant(caller_tenant) or not settings.is_free_trial_enforced:
+        return PublicTrialStatusResponse(
+            limit=limit,
+            used=False,
+            remaining_audits=limit,
+        )
+
+    client_ip = extract_client_ip(request, settings=settings)
+    device_fp = request.headers.get("x-device-fingerprint")
+    gpu_fp = request.headers.get("x-gpu-fingerprint")
+    cookie_hash = extract_verified_cookie_hash(request, settings.secret_key)
+    existing = await find_existing_trial(
+        session,
+        settings=settings,
+        client_ip=client_ip,
+        device_fingerprint=device_fp,
+        gpu_fingerprint=gpu_fp,
+        cookie_token_hash=cookie_hash,
+    )
+    if existing is None:
+        return PublicTrialStatusResponse(
+            limit=limit,
+            used=False,
+            remaining_audits=limit,
+        )
+
+    frontend_base = settings.frontend_url.rstrip("/")
+    return PublicTrialStatusResponse(
+        limit=limit,
+        used=True,
+        remaining_audits=0,
+        existing_public_token=existing.public_token,
+        existing_store_domain=existing.store_domain,
+        existing_report_url=f"{frontend_base}/audit/{existing.public_token}",
+    )
+
+
 @router.post(
     "/audit",
     response_model=PublicAuditCreateResponse,
@@ -348,16 +414,18 @@ async def create_public_audit(
     payload: PublicAuditCreateRequest,
     background_tasks: BackgroundTasks,
     request: Request,
+    response: Response,
     session: Annotated[AsyncSession, Depends(db_session_dep)],
     ssrf_guard: Annotated[SSRFGuard, Depends(get_ssrf_guard)],
     pipeline: Annotated[AuditPipeline, Depends(get_audit_pipeline)],
     audit_guard: Annotated[PublicAuditGuard, Depends(get_public_audit_guard)],
     settings: Annotated[Settings, Depends(get_settings)],
+    caller_tenant: Annotated[Tenant | None, Depends(get_optional_tenant)] = None,
 ) -> PublicAuditCreateResponse:
-    """Validate URL, Turnstile, deduplication (15m), and rate limits, then enqueue async audit."""
+    """Validate URL, Turnstile, 1-audit free trial quota, dedup (15m), and rate limits."""
     # 1. Strict pre-connection anti-SSRF validation BEFORE rate-limit or Chromium dispatch
     validated = await ssrf_guard.validate_url(payload.store_url)
-    client_ip = extract_client_ip(request)
+    client_ip = extract_client_ip(request, settings=settings)
 
     # 2. Cloudflare Turnstile verification (active iff TURNSTILE_SECRET_KEY is configured)
     await audit_guard.verify_turnstile(
@@ -365,15 +433,81 @@ async def create_public_audit(
         client_ip=client_ip,
     )
 
-    # 3. 15-minute domain deduplication cache (prevents duplicate Chromium runs)
     now = datetime.now(UTC)
     frontend_base = settings.frontend_url.rstrip("/")
+    device_fp = payload.device_fingerprint or request.headers.get("x-device-fingerprint")
+    gpu_fp = payload.gpu_fingerprint or request.headers.get("x-gpu-fingerprint")
+    cookie_hash = extract_verified_cookie_hash(request, settings.secret_key)
+    is_paid_tenant = _is_paid_active_tenant(caller_tenant)
+    enforce_trial = settings.is_free_trial_enforced and not is_paid_tenant
+
+    # 2a. Free authenticated tenants cannot bypass monthly quotas or public rate limits
+    if caller_tenant is not None and not is_paid_tenant:
+        eligibility = await check_tenant_run_eligibility(session, caller_tenant, now=now)
+        if not eligibility.allowed:
+            await session.commit()
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=eligibility.reason or "Quota mensuel atteint pour ce compte gratuit.",
+            )
+
+    # 2b. Strict 1-free-audit enforcement per IP / GPU / device fingerprint / signed cookie
+    if enforce_trial:
+        existing_trial = await find_existing_trial(
+            session,
+            settings=settings,
+            client_ip=client_ip,
+            device_fingerprint=device_fp,
+            gpu_fingerprint=gpu_fp,
+            cookie_token_hash=cookie_hash,
+        )
+        if existing_trial is not None:
+            if existing_trial.store_domain == validated.hostname:
+                recent_same = await audit_guard.find_recent_deduplicated_run(
+                    session,
+                    store_domain=validated.hostname,
+                    now=now,
+                )
+                if (
+                    recent_same is not None
+                    and recent_same.public_token == existing_trial.public_token
+                ):
+                    return PublicAuditCreateResponse(
+                        run_id=recent_same.id,
+                        public_token=recent_same.public_token,
+                        status=recent_same.status,
+                        store_url=recent_same.store_url,
+                        store_domain=recent_same.store_domain,
+                        report_url=f"{frontend_base}/audit/{recent_same.public_token}",
+                        deduplicated=True,
+                        expires_at=recent_same.expires_at,
+                        created_at=recent_same.created_at,
+                    )
+            raise FreeTrialExhaustedError(
+                existing_public_token=existing_trial.public_token,
+                existing_store_domain=existing_trial.store_domain,
+                existing_report_url=f"{frontend_base}/audit/{existing_trial.public_token}",
+            )
+
+    # 3. 15-minute domain deduplication cache (prevents duplicate Chromium runs)
     recent_run = await audit_guard.find_recent_deduplicated_run(
         session,
         store_domain=validated.hostname,
         now=now,
     )
     if recent_run is not None:
+        if enforce_trial:
+            cookie_val, new_cookie_hash = issue_signed_trial_cookie(settings.secret_key)
+            await record_trial_claim(
+                session,
+                settings=settings,
+                run=recent_run,
+                client_ip=client_ip,
+                device_fingerprint=device_fp,
+                gpu_fingerprint=gpu_fp,
+                cookie_token_hash=new_cookie_hash,
+            )
+            set_trial_cookie(response, cookie_val, settings)
         return PublicAuditCreateResponse(
             run_id=recent_run.id,
             public_token=recent_run.public_token,
@@ -421,6 +555,19 @@ async def create_public_audit(
         store_domain=validated.hostname,
         run_id=run.id,
     )
+
+    if enforce_trial:
+        cookie_val, new_cookie_hash = issue_signed_trial_cookie(settings.secret_key)
+        await record_trial_claim(
+            session,
+            settings=settings,
+            run=run,
+            client_ip=client_ip,
+            device_fingerprint=device_fp,
+            gpu_fingerprint=gpu_fp,
+            cookie_token_hash=new_cookie_hash,
+        )
+        set_trial_cookie(response, cookie_val, settings)
 
     dispatched_to_worker = False
     if settings.taskiq_enabled:
@@ -482,8 +629,8 @@ async def get_public_audit(
             detail="Public audit report not found.",
         )
 
-    # Anti-IDOR: an authenticated tenant cannot probe another tenant's store run
-    if caller_tenant is not None and run.tenant_id is not None and caller_tenant.id != run.tenant_id:
+    # Strict isolation: tenant-owned monitored runs require authentication as the owner tenant
+    if run.tenant_id is not None and (caller_tenant is None or caller_tenant.id != run.tenant_id):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Public audit report not found.",

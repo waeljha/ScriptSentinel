@@ -27,6 +27,12 @@ from app.db.models import (
 )
 from app.scanner.models import ScanStatus
 from app.services.audit_pipeline import AuditPipeline
+from app.services.billing_quotas import (
+    count_tenant_monthly_runs,
+    enforce_grace_period_if_expired,
+    is_grace_period_expired,
+    monthly_run_limit_for_plan,
+)
 from app.worker.broker import broker, ensure_worker_resources
 
 logger = structlog.get_logger(__name__)
@@ -84,20 +90,21 @@ class StoreExecutionLock:
                 self._settings.redis_url,
                 encoding="utf-8",
                 decode_responses=True,
-                socket_connect_timeout=1.5,
-                socket_timeout=1.5,
+                protocol=2,
+                socket_connect_timeout=1.0,
+                socket_timeout=1.0,
             )
         return self._lazy_redis
 
     @staticmethod
     def _key(store_id: uuid.UUID) -> str:
-        return f"scriptsentinel:lock:store:{store_id}"
+        return f"lock:store:{store_id}"
 
     async def acquire(self, store_id: uuid.UUID, *, ttl_seconds: int | None = None) -> str | None:
-        """Acquire exclusive lock for `store_id`; returns token if acquired or `None` if busy."""
+        """Acquire exclusive lock via `SET lock:store:{id} 1 NX EX 300`; returns `'1'` or `None`."""
         ttl = ttl_seconds or self._settings.store_lock_ttl_seconds
         key = self._key(store_id)
-        token = uuid.uuid4().hex
+        token = "1"
 
         redis_conn = self._get_redis()
         if redis_conn is not None:
@@ -170,8 +177,10 @@ def is_store_due_for_check(
     if not store.is_active or not tenant.is_active:
         return False
 
-    # Paid plans with canceled subscriptions fall back to Free (1 store, 6h) via webhook,
-    # while past_due/active/trialing/free remain eligible for their effective interval.
+    # Paid plans with canceled subscriptions or expired 7-day payment grace stop scheduled runs;
+    # active / trialing / free / past_due (inside 7-day grace window) remain eligible.
+    if is_grace_period_expired(tenant, now=now):
+        return False
     if (
         tenant.plan != PlanTier.FREE.value
         and tenant.subscription_status in BLOCKED_SUBSCRIPTION_STATUSES
@@ -235,7 +244,16 @@ async def enqueue_due_stores(
     in_flight_store_ids = {r[0] for r in in_flight_rows if r[0] is not None}
 
     created_runs: list[AuditRun] = []
+    grace_dirty = False
+    checked_tenants: set[uuid.UUID] = set()
+    tenant_monthly_counts: dict[uuid.UUID, int] = {}
+
     for store, tenant in rows:
+        if tenant.id not in checked_tenants:
+            checked_tenants.add(tenant.id)
+            if await enforce_grace_period_if_expired(session, tenant, now=reference_now):
+                grace_dirty = True
+
         if store.id in in_flight_store_ids:
             continue
         if not is_store_due_for_check(
@@ -246,6 +264,23 @@ async def enqueue_due_stores(
             max_interval_inclusive=max_interval_inclusive,
         ):
             continue
+
+        monthly_limit = monthly_run_limit_for_plan(tenant.plan)
+        if monthly_limit is not None:
+            if tenant.id not in tenant_monthly_counts:
+                tenant_monthly_counts[tenant.id] = await count_tenant_monthly_runs(
+                    session, tenant.id, now=reference_now
+                )
+            if tenant_monthly_counts[tenant.id] >= monthly_limit:
+                logger.info(
+                    "scheduled_audit_skipped_monthly_quota_reached",
+                    tenant_id=str(tenant.id),
+                    store_id=str(store.id),
+                    used=tenant_monthly_counts[tenant.id],
+                    limit=monthly_limit,
+                )
+                continue
+            tenant_monthly_counts[tenant.id] += 1
 
         cfg = get_settings()
         run = AuditRun(
@@ -268,6 +303,8 @@ async def enqueue_due_stores(
         created_runs.append(run)
 
     if not created_runs:
+        if grace_dirty:
+            await session.commit()
         return []
 
     await session.commit()
@@ -374,6 +411,32 @@ async def execute_audit_run_task(
         session_factory=session_factory,
         pipeline=pipeline,
     )
+
+
+@broker.task(task_name="scriptsentinel.dispatch_csp_alerts")
+async def dispatch_csp_alerts_task(
+    store_id: str,
+    candidate_specs: list[dict[str, Any]],
+    context: Annotated[Context, TaskiqDepends()] = TaskiqDepends(),  # noqa: B008
+) -> dict[str, Any]:
+    """TaskIQ worker task offloading CSP alert webhook deliveries from HTTP collector requests."""
+    from app.services.team_alerts import TeamAlertService, dispatch_csp_alerts_background
+
+    ensure_worker_resources(context.state)
+    session_factory: async_sessionmaker[AsyncSession] = context.state.db_session_factory
+    alert_service = TeamAlertService(settings=get_settings())
+    result = await dispatch_csp_alerts_background(
+        store_id=uuid.UUID(store_id),
+        candidate_specs=candidate_specs,
+        session_factory=session_factory,
+        alert_service=alert_service,
+    )
+    return {
+        "store_id": store_id,
+        "sent_count": result.sent_count,
+        "suppressed_count": result.suppressed_count,
+        "failed_count": result.failed_count,
+    }
 
 
 @broker.task(

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { KeyRound, UserPlus, AlertCircle, CheckCircle2 } from "lucide-react";
+import { AlertCircle, CheckCircle2, KeyRound, UserPlus } from "lucide-react";
 import {
   createCheckoutSession,
   createTenant,
@@ -94,10 +94,10 @@ export function TenantAuthPanel({
   }
 
   return (
-    <div className="mx-auto max-w-xl py-12">
+    <div className="mx-auto max-w-xl py-8">
       <Card>
         <CardHeader>
-          <CardTitle className="font-serif text-2xl font-normal">
+          <CardTitle className="font-display text-xl font-bold text-[#f3f4fa]">
             {title}
           </CardTitle>
           <CardDescription>
@@ -113,7 +113,7 @@ export function TenantAuthPanel({
                 setError(null);
               }}
             >
-              <UserPlus className="h-4 w-4" />
+              <UserPlus className="h-3.5 w-3.5" />
               Créer un compte
             </Button>
             <Button
@@ -124,7 +124,7 @@ export function TenantAuthPanel({
                 setError(null);
               }}
             >
-              <KeyRound className="h-4 w-4" />
+              <KeyRound className="h-3.5 w-3.5" />
               J&apos;ai une clé API
             </Button>
           </div>
@@ -134,20 +134,20 @@ export function TenantAuthPanel({
           {error ? (
             <div
               role="alert"
-              className="mb-4 flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 p-3.5 text-sm text-rose-800"
+              className="mb-4 flex items-start gap-2 rounded-xl border border-[#fb8294]/30 bg-[#c2405c]/15 p-3.5 text-xs text-[#f8b2be]"
             >
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#fb8294]" />
               <span>{error}</span>
             </div>
           ) : null}
 
           {createdKey ? (
-            <div className="mb-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-3.5 text-sm text-emerald-900">
-              <div className="flex items-center gap-2 font-semibold">
+            <div className="mb-4 rounded-xl border border-[#56d6a8]/30 bg-[#2fa67e]/15 p-3.5 text-xs text-[#b5f2db]">
+              <div className="flex items-center gap-2 font-semibold text-[#6de0b5]">
                 <CheckCircle2 className="h-4 w-4" />
                 Clé API générée et connectée :
               </div>
-              <code className="mt-1 block break-all rounded-xl bg-white px-2.5 py-1.5 text-xs">
+              <code className="mt-1.5 block break-all rounded-lg border border-white/[0.1] bg-[#040812]/80 px-2.5 py-1.5 text-[11px] text-[#6de0b5]">
                 {createdKey}
               </code>
             </div>
@@ -158,7 +158,7 @@ export function TenantAuthPanel({
               <div>
                 <label
                   htmlFor="api-key-input"
-                  className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-[#5b6275]"
+                  className="mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-[#8793aa]"
                 >
                   Clé API Tenant
                 </label>
@@ -180,7 +180,7 @@ export function TenantAuthPanel({
               <div>
                 <label
                   htmlFor="tenant-name"
-                  className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-[#5b6275]"
+                  className="mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-[#8793aa]"
                 >
                   Nom de la marque ou de l&apos;agence
                 </label>
@@ -195,7 +195,7 @@ export function TenantAuthPanel({
               <div>
                 <label
                   htmlFor="tenant-email"
-                  className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-[#5b6275]"
+                  className="mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-[#8793aa]"
                 >
                   Email d&apos;alerte &amp; facturation
                 </label>
@@ -211,7 +211,7 @@ export function TenantAuthPanel({
               <div>
                 <label
                   htmlFor="tenant-plan"
-                  className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-[#5b6275]"
+                  className="mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-[#8793aa]"
                 >
                   Palier initial
                 </label>
@@ -219,23 +219,26 @@ export function TenantAuthPanel({
                   id="tenant-plan"
                   value={plan}
                   onChange={(e) => setPlan(e.target.value as PlanTier)}
-                  className="flex h-10 w-full rounded-2xl border border-slate-200/90 bg-white/90 px-3.5 py-2 text-sm text-[#12141c] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/60"
+                  className="flex h-10 w-full rounded-[11px] border border-[#bde2d8]/18 bg-[#091213] px-3.5 py-2 text-xs text-[#eef5f1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#83f0bd]/35"
                 >
-                  <option value="starter">
+                  <option value="free" className="bg-[#091213]">
+                    Gratuit — Découverte (1 boutique • 6 h • 20 runs/mois)
+                  </option>
+                  <option value="starter" className="bg-[#091213]">
                     Starter — 39 €/mois HT (1 boutique • 6 h • 150 runs/mois)
                   </option>
-                  <option value="professional">
+                  <option value="professional" className="bg-[#091213]">
                     Professional — 89 €/mois HT (5 boutiques • 1 h • 4 000 runs/mois)
                   </option>
-                  <option value="agency">
-                    Agency — 229 €/mois HT (25 boutiques • 15 min • 75 000 runs/mois)
+                  <option value="agency" className="bg-[#091213]">
+                    Agency — 229 €/mois HT (10 boutiques • 1 h / 15 min prioritaire • 10 000 runs/mois)
                   </option>
                 </select>
               </div>
               <div>
                 <label
                   htmlFor="tenant-slack"
-                  className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-[#5b6275]"
+                  className="mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-[#8793aa]"
                 >
                   Webhook Slack (optionnel, HTTPS uniquement)
                 </label>
@@ -248,8 +251,10 @@ export function TenantAuthPanel({
               </div>
               <Button type="submit" disabled={loading} className="w-full">
                 {loading
-                  ? "Création du compte & redirection Stripe…"
-                  : "Continuer vers le paiement Stripe"}
+                  ? "Création du compte…"
+                  : plan === "free"
+                    ? "Créer mon espace gratuit"
+                    : "Continuer vers le paiement Stripe"}
               </Button>
             </form>
           )}

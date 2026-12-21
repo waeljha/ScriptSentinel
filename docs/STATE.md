@@ -1,5 +1,5 @@
-- Fait : `main` sécurisé (`e67762e`, `4bc432e`); intégration sélective Copilot sur `feat/integrate-copilot-phase2` (live progress + UI alignée sur `ai_readiness.py` + pricing 39/89/229 € HT + quotas A + `API_CONTRACT.md` D); aucun doublon `ai_readiness_probe.py`.
-- En cours : Validation finale `feat/integrate-copilot-phase2` avant merge dans `main`.
-- Bloqué : En attente GO utilisateur pour merger `feat/integrate-copilot-phase2` -> `main` et purger les worktrees Copilot.
-- Prochain checkpoint : Merge + Phase Stripe/quotas/grâce 7j/welcome email + Dashboard dark mode + durcissement SSRF/R2 privé.
-- Risques P0/P1 : CLI absents (`gitleaks`, `semgrep`, `biome`, `pnpm`); failles prod restantes à traiter étape suivante (R2 privé, auth runs privés, escalade `POST /tenants`, quotas mensuels/grâce).
+- Fait : Phase 1/5 DONE — quotas Free (20 runs/mois) + Agency recalibré (10 boutiques, 1h défaut / 15m prioritaire, 10 000 runs/mois), rate-limit + Turnstile + anti-énumération sur `/api/v1/tenants`, `TRUSTED_PROXY_IPS`, fail-fast `SECRET_KEY` prod, alertes CSP async (`BackgroundTasks`/TaskIQ), `collapse_ids=True` sur `CspObservedPage`, secret GitHub par intégration en SQL, `wait=true` interdit en prod (`ruff`/`mypy`/`pytest` 169/169, `tsc`/`vitest` 19/19, `next build` OK).
+- En cours : Passage à la Phase 2/5 (Auth session cookie HttpOnly, récupération, crypto standard `cryptography`, clés API scoppées & rotation).
+- Bloqué : Aucun.
+- Prochain checkpoint : Phase 2/5 — installer `cryptography`, créer migration Alembic `0009`, endpoints `/api/v1/auth/*` + rotation clés + UI auth sans `localStorage`.
+- Risques P0/P1 : Installer `cryptography` (requiert accès réseau hors sandbox pour `uv add cryptography`).

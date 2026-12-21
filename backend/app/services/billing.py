@@ -21,10 +21,26 @@ import stripe
 import structlog
 from pydantic import BaseModel
 from sqlalchemy import asc, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
-from app.db.models import PLAN_LIMITS, PlanTier, Store, SubscriptionStatus, Tenant
+from app.db.models import (
+    PLAN_DEFAULT_INTERVAL_MINUTES,
+    PLAN_LIMITS,
+    PLAN_MONTHLY_RUNS,
+    PLAN_VIDEO_RETENTION_DAYS,
+    PlanTier,
+    Store,
+    StripeWebhookEvent,
+    SubscriptionStatus,
+    Tenant,
+)
+from app.services.billing_quotas import (
+    clear_grace_period,
+    start_grace_period,
+)
+from app.services.notifications import NotificationService
 
 logger = structlog.get_logger(__name__)
 
@@ -71,6 +87,7 @@ class WebhookProcessResult:
     event_id: str
     event_type: str
     handled: bool
+    duplicate: bool = False
     tenant_id: uuid.UUID | None = None
 
 
@@ -208,9 +225,11 @@ class BillingService:
         *,
         settings: Settings | None = None,
         gateway: StripeGateway | None = None,
+        notification_service: NotificationService | None = None,
     ) -> None:
         self._settings = settings or get_settings()
         self._gateway = gateway
+        self._notifications = notification_service or NotificationService(settings=self._settings)
 
     def _require_gateway(self) -> StripeGateway:
         if self._gateway is not None:
@@ -231,8 +250,8 @@ class BillingService:
                 price_eur_monthly=39,
                 max_stores=PLAN_LIMITS[PlanTier.STARTER][0],
                 check_interval_minutes=PLAN_LIMITS[PlanTier.STARTER][1],
-                monthly_runs=150,
-                video_retention_days=14,
+                monthly_runs=PLAN_MONTHLY_RUNS[PlanTier.STARTER] or 150,
+                video_retention_days=PLAN_VIDEO_RETENTION_DAYS[PlanTier.STARTER],
                 stripe_price_id=self._settings.stripe_price_starter,
                 features=[
                     "1 boutique Shopify surveillée (parcours dual-viewport mobile + desktop)",
@@ -247,8 +266,8 @@ class BillingService:
                 price_eur_monthly=89,
                 max_stores=PLAN_LIMITS[PlanTier.PROFESSIONAL][0],
                 check_interval_minutes=PLAN_LIMITS[PlanTier.PROFESSIONAL][1],
-                monthly_runs=4000,
-                video_retention_days=30,
+                monthly_runs=PLAN_MONTHLY_RUNS[PlanTier.PROFESSIONAL] or 4000,
+                video_retention_days=PLAN_VIDEO_RETENTION_DAYS[PlanTier.PROFESSIONAL],
                 stripe_price_id=self._settings.stripe_price_professional,
                 features=[
                     "Jusqu'à 5 boutiques Shopify surveillées (parcours dual-viewport mobile + desktop)",
@@ -262,13 +281,13 @@ class BillingService:
                 name="Agency",
                 price_eur_monthly=229,
                 max_stores=PLAN_LIMITS[PlanTier.AGENCY][0],
-                check_interval_minutes=PLAN_LIMITS[PlanTier.AGENCY][1],
-                monthly_runs=75000,
-                video_retention_days=90,
+                check_interval_minutes=PLAN_DEFAULT_INTERVAL_MINUTES[PlanTier.AGENCY],
+                monthly_runs=PLAN_MONTHLY_RUNS[PlanTier.AGENCY],
+                video_retention_days=PLAN_VIDEO_RETENTION_DAYS[PlanTier.AGENCY],
                 stripe_price_id=self._settings.stripe_price_agency,
                 features=[
-                    "Jusqu'à 25 boutiques clientes (vue multi-boutiques Agence)",
-                    "75 000 runs/mois : surveillance haute fréquence toutes les 15 minutes",
+                    "Jusqu'à 10 boutiques clientes incluses (vue multi-boutiques Agence)",
+                    "10 000 runs/mois : cadence 1 h par défaut, 15 min activable sur boutiques prioritaires",
                     "Export PDF d'audit de conformité Shopify Mars 2027",
                     "Preuve vidéo WebM (rétention 90 jours), diff SHA-256, SSIM & webhooks Slack dédiés",
                 ],
@@ -387,12 +406,36 @@ class BillingService:
         event_type = str(event.get("type") or "")
         data_object: dict[str, Any] = dict(event.get("data", {}).get("object") or {})
 
+        # DB-backed webhook idempotency: skip already-processed Stripe event IDs
+        if event_id and event_id != "evt_unknown":
+            existing_event = (
+                await session.execute(
+                    select(StripeWebhookEvent).where(StripeWebhookEvent.event_id == event_id)
+                )
+            ).scalar_one_or_none()
+            if existing_event is not None:
+                logger.info(
+                    "stripe_webhook_duplicate_ignored",
+                    event_id=event_id,
+                    event_type=event_type,
+                )
+                return WebhookProcessResult(
+                    event_id=event_id,
+                    event_type=event_type,
+                    handled=False,
+                    duplicate=True,
+                    tenant_id=existing_event.tenant_id,
+                )
+
         handled = False
         tenant: Tenant | None = None
+        should_send_welcome = False
+        welcome_plan: PlanTier | None = None
 
         if event_type == "checkout.session.completed":
-            tenant = await self._handle_checkout_completed(session, data_object)
+            tenant, welcome_plan = await self._handle_checkout_completed(session, data_object)
             handled = tenant is not None
+            should_send_welcome = tenant is not None and tenant.welcome_email_sent_at is None
         elif event_type in {"customer.subscription.created", "customer.subscription.updated"}:
             tenant = await self._handle_subscription_upserted(session, data_object)
             handled = tenant is not None
@@ -400,18 +443,49 @@ class BillingService:
             tenant = await self._handle_subscription_deleted(session, data_object)
             handled = tenant is not None
         elif event_type == "invoice.payment_failed":
-            tenant = await self._handle_invoice_status(
-                session, data_object, SubscriptionStatus.PAST_DUE
-            )
+            tenant = await self._handle_invoice_payment_failed(session, data_object)
             handled = tenant is not None
         elif event_type == "invoice.paid":
-            tenant = await self._handle_invoice_status(
-                session, data_object, SubscriptionStatus.ACTIVE
-            )
+            tenant = await self._handle_invoice_paid(session, data_object)
             handled = tenant is not None
 
-        if handled:
+        if event_id and event_id != "evt_unknown":
+            session.add(
+                StripeWebhookEvent(
+                    event_id=event_id,
+                    event_type=event_type,
+                    tenant_id=tenant.id if tenant else None,
+                    processed_at=datetime.now(UTC),
+                )
+            )
+
+        if should_send_welcome and tenant is not None and welcome_plan is not None:
+            sent, _ = await self._notifications.send_welcome_email(
+                tenant=tenant,
+                plan_name=welcome_plan.value.capitalize(),
+                max_stores=tenant.max_stores,
+                monthly_runs=PLAN_MONTHLY_RUNS.get(welcome_plan),
+                check_interval_minutes=tenant.check_interval_minutes,
+            )
+            if sent:
+                tenant.welcome_email_sent_at = datetime.now(UTC)
+
+        try:
             await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            logger.info(
+                "stripe_webhook_concurrent_duplicate_ignored",
+                event_id=event_id,
+                event_type=event_type,
+            )
+            return WebhookProcessResult(
+                event_id=event_id,
+                event_type=event_type,
+                handled=False,
+                duplicate=True,
+                tenant_id=tenant.id if tenant else None,
+            )
 
         logger.info(
             "stripe_webhook_processed",
@@ -424,6 +498,7 @@ class BillingService:
             event_id=event_id,
             event_type=event_type,
             handled=handled,
+            duplicate=False,
             tenant_id=tenant.id if tenant else None,
         )
 
@@ -434,6 +509,7 @@ class BillingService:
         tenant_id_raw: str | None = None,
         customer_id: str | None = None,
         subscription_id: str | None = None,
+        customer_email: str | None = None,
     ) -> Tenant | None:
         if tenant_id_raw:
             try:
@@ -459,6 +535,15 @@ class BillingService:
             found = (
                 await session.execute(
                     select(Tenant).where(Tenant.stripe_subscription_id == subscription_id)
+                )
+            ).scalar_one_or_none()
+            if found is not None:
+                return found
+
+        if customer_email and customer_email.strip():
+            found = (
+                await session.execute(
+                    select(Tenant).where(Tenant.email == customer_email.strip().lower())
                 )
             ).scalar_one_or_none()
             if found is not None:
@@ -491,10 +576,11 @@ class BillingService:
     ) -> None:
         previous_default_interval = tenant.check_interval_minutes
         max_stores, min_interval = PLAN_LIMITS[new_plan]
+        default_interval = PLAN_DEFAULT_INTERVAL_MINUTES[new_plan]
 
         tenant.plan = new_plan.value
         tenant.max_stores = max_stores
-        tenant.check_interval_minutes = min_interval
+        tenant.check_interval_minutes = default_interval
         tenant.updated_at = datetime.now(UTC)
 
         stores = (
@@ -511,12 +597,11 @@ class BillingService:
 
         active_seen = 0
         for store in stores:
-            # Upgrade stores using the previous plan default OR clamp stores faster than new plan allows
-            if (
-                store.check_interval_minutes < min_interval
-                or store.check_interval_minutes == previous_default_interval
-            ):
+            # Clamp stores faster than the new plan allows, or upgrade stores on previous plan default
+            if store.check_interval_minutes < min_interval:
                 store.check_interval_minutes = min_interval
+            elif store.check_interval_minutes == previous_default_interval:
+                store.check_interval_minutes = default_interval
 
             if store.is_active:
                 active_seen += 1
@@ -526,30 +611,34 @@ class BillingService:
 
     async def _handle_checkout_completed(
         self, session: AsyncSession, obj: dict[str, Any]
-    ) -> Tenant | None:
+    ) -> tuple[Tenant | None, PlanTier | None]:
         metadata = obj.get("metadata") or {}
         tenant_id_raw = metadata.get("tenant_id") or obj.get("client_reference_id")
         customer_id = obj.get("customer")
         subscription_id = obj.get("subscription")
+        customer_details = obj.get("customer_details") or {}
+        customer_email = obj.get("customer_email") or customer_details.get("email")
 
         tenant = await self._resolve_tenant(
             session,
             tenant_id_raw=str(tenant_id_raw) if tenant_id_raw else None,
             customer_id=str(customer_id) if customer_id else None,
             subscription_id=str(subscription_id) if subscription_id else None,
+            customer_email=str(customer_email) if customer_email else None,
         )
         if tenant is None:
-            return None
+            return None, None
 
         if customer_id:
             tenant.stripe_customer_id = str(customer_id)
         if subscription_id:
             tenant.stripe_subscription_id = str(subscription_id)
         tenant.subscription_status = SubscriptionStatus.ACTIVE.value
+        clear_grace_period(tenant)
 
         plan = self._resolve_plan_from_object(obj) or PlanTier.STARTER
         await self._apply_plan_to_tenant_and_stores(session, tenant, plan)
-        return tenant
+        return tenant, plan
 
     async def _handle_subscription_upserted(
         self, session: AsyncSession, obj: dict[str, Any]
@@ -573,7 +662,16 @@ class BillingService:
             tenant.stripe_subscription_id = str(subscription_id)
 
         mapped_status = _map_stripe_subscription_status(obj.get("status"))
-        tenant.subscription_status = mapped_status
+        if mapped_status == SubscriptionStatus.PAST_DUE.value:
+            start_grace_period(tenant)
+        else:
+            tenant.subscription_status = mapped_status
+            if mapped_status in {
+                SubscriptionStatus.ACTIVE.value,
+                SubscriptionStatus.TRIALING.value,
+                SubscriptionStatus.CANCELED.value,
+            }:
+                clear_grace_period(tenant)
 
         if mapped_status == SubscriptionStatus.CANCELED.value:
             await self._apply_plan_to_tenant_and_stores(session, tenant, PlanTier.FREE)
@@ -604,25 +702,55 @@ class BillingService:
 
         tenant.subscription_status = SubscriptionStatus.CANCELED.value
         tenant.stripe_subscription_id = None
+        clear_grace_period(tenant)
         await self._apply_plan_to_tenant_and_stores(session, tenant, PlanTier.FREE)
         return tenant
 
-    async def _handle_invoice_status(
+    async def _handle_invoice_payment_failed(
         self,
         session: AsyncSession,
         obj: dict[str, Any],
-        target_status: SubscriptionStatus,
     ) -> Tenant | None:
         customer_id = obj.get("customer")
         subscription_id = obj.get("subscription")
+        customer_email = obj.get("customer_email")
         tenant = await self._resolve_tenant(
             session,
             customer_id=str(customer_id) if customer_id else None,
             subscription_id=str(subscription_id) if subscription_id else None,
+            customer_email=str(customer_email) if customer_email else None,
         )
         if tenant is None:
             return None
 
-        tenant.subscription_status = target_status.value
-        tenant.updated_at = datetime.now(UTC)
+        if customer_id and not tenant.stripe_customer_id:
+            tenant.stripe_customer_id = str(customer_id)
+        if subscription_id and not tenant.stripe_subscription_id:
+            tenant.stripe_subscription_id = str(subscription_id)
+        start_grace_period(tenant)
+        return tenant
+
+    async def _handle_invoice_paid(
+        self,
+        session: AsyncSession,
+        obj: dict[str, Any],
+    ) -> Tenant | None:
+        customer_id = obj.get("customer")
+        subscription_id = obj.get("subscription")
+        customer_email = obj.get("customer_email")
+        tenant = await self._resolve_tenant(
+            session,
+            customer_id=str(customer_id) if customer_id else None,
+            subscription_id=str(subscription_id) if subscription_id else None,
+            customer_email=str(customer_email) if customer_email else None,
+        )
+        if tenant is None:
+            return None
+
+        if customer_id and not tenant.stripe_customer_id:
+            tenant.stripe_customer_id = str(customer_id)
+        if subscription_id and not tenant.stripe_subscription_id:
+            tenant.stripe_subscription_id = str(subscription_id)
+        tenant.subscription_status = SubscriptionStatus.ACTIVE.value
+        clear_grace_period(tenant)
         return tenant

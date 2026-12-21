@@ -6,24 +6,32 @@ import asyncio
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 
 import sentry_sdk
 import structlog
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy import update
+from sqlalchemy.exc import OperationalError
 
 from app.api.routes.artifacts import router as artifacts_router
 from app.api.routes.billing import router as billing_router
+from app.api.routes.csp import router as csp_router
+from app.api.routes.csp_collector import router as csp_collector_router
 from app.api.routes.health import router as health_router
 from app.api.routes.public_audit import router as public_audit_router
 from app.api.routes.stores import router as stores_router
 from app.api.routes.tenants import router as tenants_router
 from app.config import Settings, get_settings
+from app.db.models import AuditRun
 from app.db.session import get_db_manager, reset_db_manager
 from app.scanner.audit_store import BrowserManager
+from app.scanner.models import ScanStatus
 from app.scanner.ssrf_guard import SSRFBlockedError
 from app.services.storage import S3StorageClient
+from app.services.trial_guard import FreeTrialExhaustedError
 from app.worker.broker import broker as taskiq_broker
 
 if sys.platform == "win32":
@@ -48,6 +56,7 @@ def init_sentry_if_configured(cfg: Settings) -> None:
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Build and configure the ScriptSentinel FastAPI application."""
     cfg = settings or get_settings()
+    cfg.ensure_production_security()
     init_sentry_if_configured(cfg)
 
     @asynccontextmanager
@@ -64,6 +73,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         if cfg.taskiq_enabled and not taskiq_broker.is_worker_process:
             await taskiq_broker.startup()
+        elif not cfg.taskiq_enabled and cfg.environment != "test":
+            # Reap orphaned in-process BackgroundTasks runs left behind by a prior server restart
+            try:
+                now = datetime.now(UTC)
+                async with db_manager.session_factory() as cleanup_session:
+                    res = await cleanup_session.execute(
+                        update(AuditRun)
+                        .where(AuditRun.status.in_(["pending", "running"]))
+                        .values(
+                            status=ScanStatus.ERROR.value,
+                            progress_step="failed",
+                            progress_percent=100,
+                            error_message="Audit interrompu par un redémarrage du serveur API.",
+                            finished_at=now,
+                        )
+                    )
+                    reaped = int(getattr(res, "rowcount", 0) or 0)
+                    if reaped:
+                        await cleanup_session.commit()
+                        logger.info("orphaned_in_flight_runs_reaped", count=reaped)
+            except OperationalError:
+                pass
         logger.info("scriptsentinel_api_started", environment=cfg.environment)
         try:
             yield
@@ -118,6 +149,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             },
         )
 
+    @application.exception_handler(FreeTrialExhaustedError)
+    async def free_trial_exhausted_handler(
+        request: Request, exc: FreeTrialExhaustedError
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            content={
+                "error": "free_trial_exhausted",
+                "detail": str(exc),
+                "existing_public_token": exc.existing_public_token,
+                "existing_store_domain": exc.existing_store_domain,
+                "existing_report_url": exc.existing_report_url,
+            },
+        )
+
     @application.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
         logger.error(
@@ -143,6 +189,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(public_audit_router)
     application.include_router(tenants_router)
     application.include_router(stores_router)
+    application.include_router(csp_router)
+    application.include_router(csp_collector_router)
     application.include_router(billing_router)
 
     return application

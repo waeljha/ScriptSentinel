@@ -571,11 +571,19 @@ async def test_stores_crud_quotas_tenant_isolation_and_multi_run_diffs(
     )
     assert run1_resp.status_code == 202
     run1_token = run1_resp.json()["public_token"]
-    run1_report = (await client.get(f"/api/v1/public/audit/{run1_token}")).json()
+    # Private store runs require owner authentication (unauthenticated callers receive 404)
+    assert (await client.get(f"/api/v1/public/audit/{run1_token}")).status_code == 404
+    run1_report = (
+        await client.get(f"/api/v1/public/audit/{run1_token}", headers=headers_a)
+    ).json()
     assert run1_report["status"] == "healthy"
     assert run1_report["ai_diagnosis"] is None
     assert run1_report["video_mobile_url"] is None
     assert f"baselines/{store_id}/baseline_mobile.png" in {k for _, k in fake_s3.objects}
+    # Private store screenshots are stored under private/tenants/... (never public/) with private Cache-Control
+    private_keys = [k for _, k in fake_s3.objects if k.startswith(f"private/tenants/{tenant_a['id']}/")]
+    assert len(private_keys) >= 1
+    assert fake_s3.objects[("scriptsentinel-test", private_keys[0])]["CacheControl"] == "private, no-store"
 
     # Run 2 (Same healthy store, but third-party script SHA-256 mutated + broken CSS visual overlay!)
     auditor.next_result_factory = lambda **kw: _build_healthy_result(
@@ -588,7 +596,9 @@ async def test_stores_crud_quotas_tenant_isolation_and_multi_run_diffs(
     )
     assert run2_resp.status_code == 202
     run2_token = run2_resp.json()["public_token"]
-    run2_report = (await client.get(f"/api/v1/public/audit/{run2_token}")).json()
+    run2_report = (
+        await client.get(f"/api/v1/public/audit/{run2_token}", headers=headers_a)
+    ).json()
 
     assert run2_report["status"] == "incident_detected"
     assert run2_report["visual_anomaly_detected"] is True
@@ -644,7 +654,10 @@ async def test_stores_crud_quotas_tenant_isolation_and_multi_run_diffs(
     )
     assert pwd_run.status_code == 202
     pwd_report = (
-        await client.get(f"/api/v1/public/audit/{pwd_run.json()['public_token']}")
+        await client.get(
+            f"/api/v1/public/audit/{pwd_run.json()['public_token']}",
+            headers=headers_a,
+        )
     ).json()
     assert pwd_report["status"] == "password_protected"
     assert pwd_report["incidents"] == []
@@ -752,13 +765,23 @@ async def test_public_audit_deduplication_rate_limit_turnstile_ttl_and_anti_idor
     t1 = (
         await client.post(
             "/api/v1/tenants",
-            json={"name": "Tenant One", "email": "t1@idor.test", "plan": "agency"},
+            json={
+                "name": "Tenant One",
+                "email": "t1@idor.test",
+                "plan": "agency",
+                "turnstile_token": "valid-cf-token",
+            },
         )
     ).json()
     t2 = (
         await client.post(
             "/api/v1/tenants",
-            json={"name": "Tenant Two", "email": "t2@idor.test", "plan": "agency"},
+            json={
+                "name": "Tenant Two",
+                "email": "t2@idor.test",
+                "plan": "agency",
+                "turnstile_token": "valid-cf-token",
+            },
         )
     ).json()
     h1 = {"X-API-Key": t1["api_key"]}
@@ -824,8 +847,19 @@ async def test_public_audit_deduplication_rate_limit_turnstile_ttl_and_anti_idor
         )
     ).status_code == 404
 
+    # Unauthenticated access to private store run via public token is strictly blocked (404)
+    assert (
+        await client.get(f"/api/v1/public/audit/{run_t1['public_token']}")
+    ).status_code == 404
+
     # Local artifact signature tampering is rejected with 403
     bad_sig_art = await client.get(
         f"/api/v1/artifacts/public/audits/{run_t1['public_token']}/video_mobile.webm?exp_ts=9999999999&sig=deadbeef"
     )
     assert bad_sig_art.status_code == 403
+
+    # Private local artifact route rejects unsigned requests with 403
+    unsigned_private = await client.get(
+        f"/api/v1/artifacts/private/private/tenants/{t1['id']}/stores/{s_t1['id']}/runs/{run_t1['run_id']}/video_mobile.webm"
+    )
+    assert unsigned_private.status_code == 403

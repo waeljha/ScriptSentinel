@@ -4,28 +4,50 @@ Mirror strictly between `backend/app/api/schemas.py` and `frontend/src/lib/types
 
 ## Public Endpoints
 - `GET /health` -> `HealthResponse` (`status`, `environment`, `database`, `timestamp`).
-- `POST /api/v1/public/audit` -> Req `PublicAuditCreateRequest` (`store_url`, `turnstile_token?`, `wait` ignored/async) -> Res `PublicAuditCreateResponse` (`run_id`, `public_token`, `status`, `store_url`, `store_domain`, `report_url`, `deduplicated`, `expires_at?`, `created_at`). Protected by rate-limit, 15m dedup, Turnstile, Redis lock.
-- `GET /api/v1/public/audit/{token}` -> `PublicAuditReportResponse` (includes `deprecated_script_tag_apps`, `scripts`, `incidents`, `ai_diagnosis?`, `ai_readiness?`, `report_payload`, `partial_results` (`{ ai_readiness? }`), `progress_step` (`queued | product_discovery | mobile_scan | desktop_scan | analysis | complete | failed`), `progress_percent`, `expires_at?`).
-- Signed artifact URL endpoints (`backend/app/api/routes/artifacts.py`):
-  - `GET /api/v1/artifacts/public/{artifact_path}` (local storage dev/signed stream).
-  - `GET /api/v1/artifacts/stores/{store_id}/runs/{run_id}/{artifact_kind}` -> `SignedArtifactUrlResponse` (`artifact_kind`, `url`, `expires_in`).
+- `GET /api/v1/public/trial-status` -> `PublicTrialStatusResponse` (`limit`, `used`, `remaining_audits`, `existing_public_token?`, `existing_store_domain?`, `existing_report_url?`). Evaluates IP, `X-Device-Fingerprint`, `X-Gpu-Fingerprint`, and signed `ss_trial_id` HttpOnly cookie.
+- `POST /api/v1/public/audit` -> Req `PublicAuditCreateRequest` (`store_url`, `turnstile_token?`, `device_fingerprint?`, `gpu_fingerprint?`, `wait` ignored/async) -> Res `PublicAuditCreateResponse` (`run_id`, `public_token`, `status`, `store_url`, `store_domain`, `report_url`, `deduplicated`, `expires_at?`, `created_at`). Protected by 1-free-audit trial guard (bypassed only by active/trialing paid subscribers; Free tenants remain subject to trial guard, monthly quota, and rate limits), rate-limit (using `TRUSTED_PROXY_IPS`-validated client IP), 15m dedup, Turnstile, Redis lock `SET lock:store:{id} 1 NX EX 300`.
+- `GET /api/v1/public/audit/{token}` -> `PublicAuditReportResponse` (includes `deprecated_script_tag_apps`, `scripts`, `incidents`, `ai_diagnosis?`, `ai_readiness?`, `report_payload`, `partial_results` (`{ ai_readiness? }`), `progress_step`, `progress_percent`, `expires_at?`). Tenant-owned runs (`tenant_id != null`) strictly require owner `X-API-Key` (returns `404` otherwise).
+- Signed artifact URL endpoints (`backend/app/api/routes/artifacts.py`, private R2 bucket, zero anonymous public bucket reads):
+  - `GET /api/v1/artifacts/public/{artifact_path}` (local dev signed stream for public audits; tenant-owned runs require owner auth).
+  - `GET /api/v1/artifacts/private/{artifact_path}` (local dev signed stream for `private/` and `baselines/` keys; mandatory HMAC `exp_ts` + `sig`).
+  - `GET /api/v1/artifacts/stores/{store_id}/runs/{run_id}/{artifact_kind}` -> `SignedArtifactUrlResponse` (`artifact_kind`, `url`, `expires_in`). Strictly scoped to `current_tenant.id`.
 - `GET /api/v1/billing/plans` -> `list[PlanCatalogItem]` (`tier`, `name`, `price_eur_monthly`, `currency`, `tax_included`, `max_stores`, `check_interval_minutes`, `monthly_runs`, `video_retention_days`, `stripe_price_id`, `features`).
+- `OPTIONS|POST /api/v1/csp/collect/{ingest_token}` -> `CspCollectorIngestResponse` (`accepted`, `malformed`, `ignored`, `truncated`, `new_groups`). Token-scoped CSP collector accepting legacy `report-uri` (`application/csp-report`, `application/json`) and Reporting API `report-to` (`application/reports+json`, `application/json`). Strictly associates reports via hashed URL token (never trusts body `document-uri`), bounds body size (`64 KiB`) and batch size (`50`), enforces per-token/per-IP rate limits, collapses dynamic IDs/UUIDs (`collapse_ids=True`) and strips query strings/fragments/userinfo on `documentURL` (`CspObservedPage`), dispatches team alerts asynchronously via `BackgroundTasks` / TaskIQ, and handles malformed payloads without HTTP 500.
+- `POST /api/v1/integrations/github/webhook` -> Per-integration HMAC-SHA256 (`X-Hub-Signature-256`, no global secret fallback) verified GitHub `pull_request` webhook receiver (filtered by `LOWER(repository)` in SQL) that evaluates CSP header diffs and posts PR comments when `GITHUB_TOKEN` is configured.
 
 ## Authenticated Endpoints (strict `tenant_id` scoping via `X-API-Key`)
-- `POST /api/v1/tenants` -> `TenantCreateRequest` -> `TenantCreateResponse` (returns `api_key` once).
-- `GET /api/v1/tenants/me` -> `TenantResponse`.
-- `/api/v1/stores` CRUD (`StoreCreateRequest`, `StoreUpdateRequest`, `StoreResponse`, `StoreListResponse`), manual audit trigger (`POST /{store_id}/audit` with `StoreAuditTriggerRequest`), runs (`GET /{store_id}/runs` -> `list[RunSummaryResponse]`, `GET /{store_id}/runs/{run_id}` -> `PublicAuditReportResponse`), incidents (`GET /{store_id}/incidents`, `PATCH /{store_id}/incidents/{incident_id}` with `IncidentStatusUpdateRequest`).
+- `POST /api/v1/tenants` -> `TenantCreateRequest` (`name`, `email`, `plan?`, `alert_email?`, `slack_webhook_url?`, `turnstile_token?`) -> `TenantCreateResponse` (protected by per-IP rate-limit + Cloudflare Turnstile when configured; neutral conflict message preventing email enumeration; always provisions on `free` tier with `20` runs/mo cap; returns `api_key` once and `resend_enabled`).
+- `GET /api/v1/tenants/me` -> `TenantResponse` (includes `payment_failed_at?`, `grace_period_ends_at?`, `resend_enabled`).
+- `/api/v1/stores` CRUD (`StoreCreateRequest`, `StoreUpdateRequest`, `StoreResponse`, `StoreListResponse`), manual audit trigger (`POST /{store_id}/audit` with `StoreAuditTriggerRequest`; rejects `wait=true` with `400` in production; enforces 7-day grace expiry -> `402` and monthly run quota -> `429`), runs (`GET /{store_id}/runs` -> `list[RunSummaryResponse]` including `has_video_mobile`/`has_video_desktop`, `GET /{store_id}/runs/{run_id}` -> `PublicAuditReportResponse`), incidents (`GET /{store_id}/incidents`, `PATCH /{store_id}/incidents/{incident_id}` with `IncidentStatusUpdateRequest`).
+- `/api/v1/stores/{store_id}/csp`:
+  - `GET /overview` -> `CspOverviewResponse` (hosted collector URL, grouping rule explanation, alert threshold/cooldown, KPIs, honest coverage summary, and copy-ready snippets for HTTP, Cloudflare, Vercel, Netlify, GitHub Actions).
+  - `POST /rotate-token` -> `CspOverviewResponse` (rotates collector secret token, invalidating the prior URL immediately).
+  - `PATCH /settings` -> `CspSettingsUpdateRequest` -> `CspOverviewResponse` (`csp_alert_threshold`, `csp_alert_cooldown_minutes`).
+  - `GET /violations` -> `CspViolationListResponse` (filterable by `status`, `directive`, `disposition`, `search`, `limit`, `offset`; returns grouped violations and available directive facets).
+  - `PATCH /violations/{group_id}` -> `CspViolationTriageUpdateRequest` -> `CspViolationGroupResponse` (updates triage `status` and `triage_notes`).
+  - `GET /coverage` -> `CspCoverageDetailResponse` (distinct observed pages from CSP reports + synthetic scans + latest synthetic scan status + explicit non-exhaustive coverage disclaimer).
+  - `GET /patch-suggestion` -> `CspPatchSuggestionResponse` (cross-references latest observed production CSP headers with active `new`/`investigating` violation groups, proposes minimal origin-only additions, separates unsafe inline/eval/http manual actions, and builds a unified diff + PR Markdown).
+  - `POST /fetch-policy` -> `CspPatchSuggestionResponse` (performs SSRF-guarded HTTPS GET on `store.url` to capture fresh production `Content-Security-Policy`, `Content-Security-Policy-Report-Only`, and `Reporting-Endpoints` headers with nonces redacted, persists them, and returns updated patch suggestions).
+  - `POST /pr-check` -> `CspPrCheckRequest` (`base_policy`, `head_policy`, `diff_text`, `pr_number?`) -> `CspPrCheckResponse` (`verdict`: `pass|warn|fail`, `summary`, `directive_changes`, `findings`, `markdown_comment`).
+- `/api/v1/stores/{store_id}/alert-destinations`:
+  - `GET`, `POST` (`AlertDestinationCreateRequest`), `PATCH /{destination_id}` (`AlertDestinationUpdateRequest`), `DELETE /{destination_id}` -> `AlertDestinationResponse` (`slack | teams | webhook`, SSRF-validated, URLs & signing secrets encrypted at rest and masked on read, per-destination `min_occurrences` and `cooldown_minutes`, `last_reason`).
+  - `POST /{destination_id}/test` -> `AlertDestinationTestResponse` (live test dispatch verifying connectivity & HMAC signing).
+- `/api/v1/stores/{store_id}/github`:
+  - `GET`, `PUT` (`GitHubIntegrationUpsertRequest`) -> `GitHubIntegrationResponse` (`repository`, `default_branch`, `monitored_paths`, `has_webhook_secret`, `webhook_url`, `github_token_configured`, last PR check status/summary).
 - `/api/v1/billing`:
-  - `GET /api/v1/billing/subscription` -> `BillingSubscriptionStatusResponse`.
+  - `GET /api/v1/billing/subscription` -> `BillingSubscriptionStatusResponse` (includes `monthly_runs_used`, `monthly_runs_limit`, `video_retention_days`, `payment_failed_at?`, `grace_period_ends_at?`, `in_grace_period`, `grace_period_expired`).
   - `POST /api/v1/billing/checkout-session` (`BillingCheckoutRequest` -> `BillingCheckoutResponse`).
   - `POST /api/v1/billing/portal-session` (`BillingPortalRequest` -> `BillingPortalResponse`).
-  - `POST /api/v1/billing/webhook` (HMAC `Stripe-Signature` -> `BillingWebhookResponse`).
+  - `POST /api/v1/billing/webhook` (HMAC `Stripe-Signature`, DB-idempotent via `stripe_webhook_events`, 7-day grace on `invoice.payment_failed`, Resend welcome email on first `checkout.session.completed` -> `BillingWebhookResponse` with `duplicate`).
 
 ## Shared Enums & Value Types
 - `PlanTier`: `free | starter | professional | agency`
-- `PlanCatalog` (EUR HT, single dual-viewport journey): Starter `39 €` (`1` store, `6h`, `150` runs/mo, `14d` video) | Professional `89 €` (`5` stores, `1h`, `4 000` runs/mo, `30d` video) | Agency `229 €` (`25` stores, `15m`, `75 000` runs/mo, `90d` video).
+- `PlanCatalog` (EUR HT, single dual-viewport journey): Free (`1` store, `6h`, `20` runs/mo, `7d` video) | Starter `39 €` (`1` store, `6h`, `150` runs/mo, `14d` video) | Professional `89 €` (`5` stores, `1h`, `4 000` runs/mo, `30d` video) | Agency `229 €` (`10` stores, `1h` default / `15m` priority, `10 000` runs/mo, `90d` video).
 - `RunStatus`: `pending | running | healthy | incident_detected | password_protected | bot_challenge | error`
 - `AuditProgressStep`: `queued | product_discovery | mobile_scan | desktop_scan | analysis | complete | failed`
 - `AiReadinessResult`: `{ status, robots_txt_status, robots_bots, llms_txt_status, llms_txt_remediation_hint, structured_data, dawn_os2_structured_data, mobile_ttfb_ms, error? }` (source of truth: `backend/app/scanner/ai_readiness.py`)
+- `AIDiagnosisPayload`: `{ executive_summary, business_impact, root_cause, severity_assessment, affected_apps, remediation_steps, script_tag_2027_action_plan, overall_assessment?: { verdict, risk_score, urgency, sales_impact, issue_count }, issues?: [{ id, title, severity, risk_score, urgency, impact_area, effort, simple_summary, business_impact, technical_cause, affected_items, remediation_steps, technical_details }], confidence, provider, used_fallback, invoked_ai }` (French-first, source of truth: `backend/app/services/ai_diagnostics.py`)
 - `IncidentSeverity`: `critical | high | medium | low`
 - `IncidentStatus`: `open | acknowledged | resolved`
+- `CspTriageStatus`: `new | investigating | expected | resolved | ignored`
+- `AlertChannelType`: `slack | teams | webhook`

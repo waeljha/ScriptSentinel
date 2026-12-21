@@ -23,8 +23,10 @@ from typing import Any
 import httpx
 import structlog
 from sqlalchemy import desc, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.db.csp_models import CspObservedPage
 from app.db.models import (
     AuditRun,
     Incident,
@@ -54,6 +56,7 @@ from app.scanner.models import (
 )
 from app.scanner.ssrf_guard import SSRFBlockedError
 from app.services.ai_diagnostics import AIDiagnosticsService
+from app.services.csp_normalizer import sanitize_url
 from app.services.notifications import NotificationService
 from app.services.security_diff import (
     BaselineScriptRecord,
@@ -64,6 +67,9 @@ from app.services.security_diff import (
 from app.services.storage import (
     S3StorageClient,
     StorageError,
+    build_private_diff_key,
+    build_private_screenshot_key,
+    build_private_video_key,
     build_public_diff_key,
     build_public_screenshot_key,
     build_public_video_key,
@@ -282,7 +288,7 @@ class AuditPipeline:
             )
             return scanned
 
-        flow_repo = SQLAlchemyFlowRepository(session)
+        flow_repo = SQLAlchemyFlowRepository(session, session_factory=session_factory)
         artifact_dirs: set[Path] = set()
         readiness_task: asyncio.Task[dict[str, Any]] | None = None
         if is_public:
@@ -360,25 +366,34 @@ class AuditPipeline:
         partial_results: dict[str, Any] | None = None,
         ai_readiness_json: dict[str, Any] | None = None,
     ) -> None:
-        async with session_factory() as progress_session:
-            run_row = (
-                await progress_session.execute(
-                    select(AuditRun).where(AuditRun.id == run_id)
-                )
-            ).scalar_one_or_none()
-            if run_row is None:
-                return
-            if step is not None:
-                run_row.progress_step = step
-            if percent is not None:
-                run_row.progress_percent = percent
-            if partial_results is not None:
-                merged = dict(run_row.partial_results or {})
-                merged.update(partial_results)
-                run_row.partial_results = merged
-            if ai_readiness_json is not None:
-                run_row.ai_readiness_json = ai_readiness_json
-            await progress_session.commit()
+        try:
+            async with session_factory() as progress_session:
+                run_row = (
+                    await progress_session.execute(
+                        select(AuditRun).where(AuditRun.id == run_id)
+                    )
+                ).scalar_one_or_none()
+                if run_row is None:
+                    return
+                if step is not None:
+                    run_row.progress_step = step
+                if percent is not None:
+                    run_row.progress_percent = percent
+                if partial_results is not None:
+                    merged = dict(run_row.partial_results or {})
+                    merged.update(partial_results)
+                    run_row.partial_results = merged
+                if ai_readiness_json is not None:
+                    run_row.ai_readiness_json = ai_readiness_json
+                await progress_session.commit()
+        except OperationalError as exc:
+            logger.warning(
+                "audit_progress_persist_skipped",
+                run_id=str(run_id),
+                step=step,
+                percent=percent,
+                error=str(exc),
+            )
 
     async def _process_and_persist_result(
         self,
@@ -470,7 +485,12 @@ class AuditPipeline:
             screenshot_path = _pick_representative_screenshot(vp_result)
 
             if screenshot_path is not None:
-                shot_key = build_public_screenshot_key(run.public_token, vp_name, "final")
+                if store is not None:
+                    shot_key = build_private_screenshot_key(
+                        store.tenant_id, store.id, run.id, vp_name, "final"
+                    )
+                else:
+                    shot_key = build_public_screenshot_key(run.public_token, vp_name, "final")
                 uploaded_shot_key = await self._safe_upload_file(shot_key, screenshot_path)
                 if vp_result.viewport == ViewportProfile.MOBILE:
                     run.screenshot_mobile_key = uploaded_shot_key
@@ -498,8 +518,15 @@ class AuditPipeline:
                                 run.visual_anomaly_detected = True
                                 diff_key_uploaded: str | None = None
                                 if vdiff.diff_image_bytes:
+                                    diff_target_key = (
+                                        build_private_diff_key(
+                                            store.tenant_id, store.id, run.id, vp_name
+                                        )
+                                        if store is not None
+                                        else build_public_diff_key(run.public_token, vp_name)
+                                    )
                                     diff_key_uploaded = await self._safe_upload_bytes(
-                                        build_public_diff_key(run.public_token, vp_name),
+                                        diff_target_key,
                                         vdiff.diff_image_bytes,
                                         content_type="image/png",
                                     )
@@ -593,7 +620,13 @@ class AuditPipeline:
                 if vp_result.video_path and not vp_result.video_deleted:
                     video_file = Path(vp_result.video_path)
                     if video_file.is_file():
-                        vkey = build_public_video_key(run.public_token, vp_result.viewport.value)
+                        vkey = (
+                            build_private_video_key(
+                                store.tenant_id, store.id, run.id, vp_result.viewport.value
+                            )
+                            if store is not None
+                            else build_public_video_key(run.public_token, vp_result.viewport.value)
+                        )
                         uploaded_vkey = await self._safe_upload_file(vkey, video_file)
                         if vp_result.viewport == ViewportProfile.MOBILE:
                             run.video_mobile_key = uploaded_vkey
@@ -678,12 +711,53 @@ class AuditPipeline:
             session.add(incident_row)
             created_incidents.append(incident_row)
 
-        # 8. Update monitored store metadata & dispatch Email/Slack alerts on confirmed incidents
+        # 8. Update monitored store metadata, live CSP headers, observed scan pages & alerts
         if store is not None:
             store.last_status = final_status.value
             store.last_checked_at = finished_at
             if final_status == ScanStatus.HEALTHY:
                 store.last_healthy_at = finished_at
+            if audit_result.observed_csp_headers is not None:
+                obs_csp = audit_result.observed_csp_headers
+                store.observed_csp_header = obs_csp.enforce_header
+                store.observed_csp_report_only_header = obs_csp.report_only_header
+                store.observed_reporting_endpoints = obs_csp.reporting_endpoints
+                store.observed_csp_captured_at = obs_csp.captured_at
+
+            # Record distinct synthetic scan pages in csp_observed_pages for honest coverage tracking
+            scanned_urls = {
+                step.url
+                for vp in audit_result.viewport_results
+                for step in vp.steps
+                if step.success and step.url
+            }
+            for raw_page_url in scanned_urls:
+                norm_url, _, norm_path = sanitize_url(raw_page_url, collapse_ids=True)
+                if not norm_url or not norm_path:
+                    continue
+                existing_page = (
+                    await session.execute(
+                        select(CspObservedPage).where(
+                            CspObservedPage.store_id == store.id,
+                            CspObservedPage.normalized_url == norm_url,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if existing_page is None:
+                    session.add(
+                        CspObservedPage(
+                            store_id=store.id,
+                            tenant_id=store.tenant_id,
+                            normalized_url=norm_url,
+                            path=norm_path,
+                            source="synthetic_scan",
+                            violation_count=0,
+                            first_seen_at=finished_at,
+                            last_seen_at=finished_at,
+                        )
+                    )
+                else:
+                    existing_page.last_seen_at = finished_at
 
         if created_incidents and (store is not None or run.tenant_id is not None):
             tenant_id = store.tenant_id if store is not None else run.tenant_id
@@ -762,4 +836,9 @@ class AuditPipeline:
                 vp_name: vdiff.model_dump(mode="json")
                 for vp_name, vdiff in visual_diffs.items()
             },
+            "observed_csp_headers": (
+                audit_result.observed_csp_headers.model_dump(mode="json")
+                if audit_result.observed_csp_headers is not None
+                else None
+            ),
         }

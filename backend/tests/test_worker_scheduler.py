@@ -69,6 +69,7 @@ def test_production_build_broker_uses_redis_streams_and_result_backend() -> None
     prod_broker = build_broker(
         Settings(
             environment="production",
+            secret_key="production-worker-broker-test-secret-key-32chars",
             taskiq_in_memory=False,
             redis_url="redis://localhost:6379/0",
         )
@@ -360,12 +361,16 @@ async def test_store_execution_lock_prevents_concurrent_runs_via_redis_set_nx() 
     fake_redis = FakeRedisLockBackend()
     lock = StoreExecutionLock(redis_client=fake_redis)
     store_id = uuid.uuid4()
+    expected_key = f"lock:store:{store_id}"
 
-    async with lock.hold(store_id, ttl_seconds=120) as first_acquired:
+    async with lock.hold(store_id) as first_acquired:
         assert first_acquired is True
-        async with lock.hold(store_id, ttl_seconds=120) as second_acquired:
+        assert fake_redis.kv.get(expected_key) == "1"
+        async with lock.hold(store_id) as second_acquired:
             assert second_acquired is False
 
     # After exiting the `finally` block, lock is released cleanly and can be acquired again
-    async with lock.hold(store_id, ttl_seconds=120) as third_acquired:
+    assert expected_key not in fake_redis.kv
+    async with lock.hold(store_id) as third_acquired:
         assert third_acquired is True
+        assert fake_redis.kv.get(expected_key) == "1"

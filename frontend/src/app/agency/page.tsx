@@ -13,22 +13,6 @@ import {
   RefreshCw,
   Search,
 } from "lucide-react";
-import {
-  createStore,
-  getMyTenant,
-  getPublicAuditReport,
-  listStoreRuns,
-  listStores,
-  triggerStoreAudit,
-} from "@/lib/api";
-import { setStoredApiKey, useApiKey } from "@/lib/auth-store";
-import type { RunSummary, StoreItem, TenantProfile } from "@/lib/types";
-import {
-  formatDateTime,
-  formatIntervalLabel,
-  normalizeStoreUrlInput,
-  statusLabel,
-} from "@/lib/utils";
 import { generateAuditPdfBlob } from "@/components/pdf/pdf-download-button";
 import { TenantAuthPanel } from "@/components/tenant-auth-panel";
 import { Badge } from "@/components/ui/badge";
@@ -41,6 +25,22 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import {
+  createStore,
+  getMyTenant,
+  getStoreRunReport,
+  listStoreRuns,
+  listStores,
+  triggerStoreAudit,
+} from "@/lib/api";
+import { setStoredApiKey, useApiKey } from "@/lib/auth-store";
+import type { RunSummary, StoreItem, TenantProfile } from "@/lib/types";
+import {
+  formatDateTime,
+  formatIntervalLabel,
+  normalizeStoreUrlInput,
+  statusLabel,
+} from "@/lib/utils";
 
 type FleetFilter = "all" | "incidents" | "healthy" | "isolated";
 
@@ -100,9 +100,7 @@ export default function AgencyFleetPage(): React.ReactElement {
   }, []);
 
   useEffect(() => {
-    if (apiKey) {
-      void loadFleet(apiKey);
-    }
+    if (apiKey) void loadFleet(apiKey);
   }, [apiKey, loadFleet]);
 
   const filteredStores = useMemo(() => {
@@ -134,12 +132,10 @@ export default function AgencyFleetPage(): React.ReactElement {
 
   if (!apiKey) {
     return (
-      <div className="px-4">
-        <TenantAuthPanel
-          defaultPlan="agency"
-          title="Portail Agence Multi-Boutiques (jusqu'à 25 clients)"
-        />
-      </div>
+      <TenantAuthPanel
+        defaultPlan="agency"
+        title="Portail Agence Multi-Boutiques (jusqu'à 10 boutiques incluses)"
+      />
     );
   }
 
@@ -205,9 +201,14 @@ export default function AgencyFleetPage(): React.ReactElement {
       return;
     }
 
+    if (!apiKey) return;
     setExportingStoreId(store.id);
     try {
-      const fullReport = await getPublicAuditReport(latestRun.public_token);
+      const fullReport = await getStoreRunReport(
+        apiKey,
+        store.id,
+        latestRun.id
+      );
       const blob = await generateAuditPdfBlob(fullReport, tenant?.name);
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -230,17 +231,22 @@ export default function AgencyFleetPage(): React.ReactElement {
   }
 
   return (
-    <div className="mx-auto max-w-7xl space-y-8 px-4 py-10 sm:px-6 lg:px-8">
-      {/* Agency Header */}
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
-          <div className="flex items-center gap-2.5">
-            <Building2 className="h-6 w-6 text-indigo-500" />
-            <h1 className="font-serif text-3xl font-normal tracking-tight text-[#12141c] sm:text-4xl">
+          <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.9px] text-[#8b95ad]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#57d6a8] shadow-[0_0_9px_rgba(87,214,168,0.8)]" />
+            Flotte Agence <span className="text-[#58637a]">/</span> Supervision
+            multi-boutiques
+          </div>
+          <div className="mt-2 flex items-center gap-2.5">
+            <Building2 className="h-6 w-6 text-[#83f0bd]" />
+            <h1 className="font-display text-3xl font-bold tracking-[-0.04em] text-[#f3f4fa]">
               Centre de Contrôle Agence {tenant ? `— ${tenant.name}` : ""}
             </h1>
           </div>
-          <p className="mt-1 text-sm text-[#5b6275]">
+          <p className="mt-1 text-xs text-[#8790a7]">
             Supervision multi-boutiques Shopify, conformité Script Tags 1er mars
             2027 et export PDF client co-brandé.
           </p>
@@ -252,7 +258,7 @@ export default function AgencyFleetPage(): React.ReactElement {
           onClick={() => void loadFleet(apiKey)}
           disabled={loading}
         >
-          <RefreshCw className="h-4 w-4" />
+          <RefreshCw className="h-3.5 w-3.5" />
           Actualiser la flotte
         </Button>
       </div>
@@ -260,74 +266,66 @@ export default function AgencyFleetPage(): React.ReactElement {
       {error ? (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800"
+          className="flex items-start gap-2 rounded-[14px] border border-[#fb8294]/30 bg-[#c2405c]/15 p-3.5 text-xs text-[#f8b2be]"
         >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#fb8294]" />
           <span>{error}</span>
         </div>
       ) : null}
 
       {info ? (
-        <div className="flex items-start gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
-          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+        <div className="flex items-start gap-2 rounded-[14px] border border-[#56d6a8]/30 bg-[#2fa67e]/15 p-3.5 text-xs text-[#b5f2db]">
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#6de0b5]" />
           <span>{info}</span>
         </div>
       ) : null}
 
       {/* Fleet KPIs */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card>
-          <CardContent className="pt-6">
-            <div className="text-xs font-medium uppercase tracking-wide text-[#5b6275]">
-              Flotte Cliente
-            </div>
-            <div className="mt-2 font-serif text-3xl text-[#12141c]">
-              {stores.length} / {tenant?.max_stores ?? 25}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="pt-6">
-            <div className="text-xs font-medium uppercase tracking-wide text-[#5b6275]">
-              En Alerte / Incident
-            </div>
-            <div className="mt-2 flex items-center justify-between">
-              <span className="font-serif text-3xl text-rose-600">
-                {incidentStoresCount}
-              </span>
-              <Badge tone={incidentStoresCount > 0 ? "danger" : "success"}>
-                {incidentStoresCount > 0 ? "Prioritaire" : "0 alerte"}
-              </Badge>
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="pt-6">
-            <div className="text-xs font-medium uppercase tracking-wide text-[#5b6275]">
-              Boutiques Saines
-            </div>
-            <div className="mt-2 font-serif text-3xl text-emerald-600">
-              {healthyStoresCount}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="pt-6">
-            <div className="text-xs font-medium uppercase tracking-wide text-[#5b6275]">
-              Isolées (/password • Anti-Bot)
-            </div>
-            <div className="mt-2 font-serif text-3xl text-amber-600">
-              {isolatedStoresCount}
-            </div>
-          </CardContent>
-        </Card>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="ss-panel p-4">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-[#929bb0]">
+            Flotte Cliente
+          </div>
+          <div className="mt-2.5 font-display text-3xl font-bold text-[#f1f3fa]">
+            {stores.length} / {tenant?.max_stores ?? 25}
+          </div>
+        </div>
+        <div className="ss-panel p-4">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-[#929bb0]">
+            En Alerte / Incident
+          </div>
+          <div className="mt-2.5 flex items-center justify-between">
+            <span className="font-display text-3xl font-bold text-[#fb8294]">
+              {incidentStoresCount}
+            </span>
+            <Badge tone={incidentStoresCount > 0 ? "danger" : "success"}>
+              {incidentStoresCount > 0 ? "Prioritaire" : "0 alerte"}
+            </Badge>
+          </div>
+        </div>
+        <div className="ss-panel p-4">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-[#929bb0]">
+            Boutiques Saines
+          </div>
+          <div className="mt-2.5 font-display text-3xl font-bold text-[#59d6ac]">
+            {healthyStoresCount}
+          </div>
+        </div>
+        <div className="ss-panel p-4">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-[#929bb0]">
+            Isolées (/password • Anti-Bot)
+          </div>
+          <div className="mt-2.5 font-display text-3xl font-bold text-[#f3c575]">
+            {isolatedStoresCount}
+          </div>
+        </div>
       </div>
 
       {/* Quick Add Client Store */}
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Plus className="h-4 w-4 text-indigo-500" />
+          <CardTitle className="flex items-center gap-2 text-sm">
+            <Plus className="h-4 w-4 text-[#83dff0]" />
             Enrôler une boutique cliente
           </CardTitle>
           <CardDescription>
@@ -338,7 +336,7 @@ export default function AgencyFleetPage(): React.ReactElement {
         <CardContent>
           <form
             onSubmit={handleQuickAdd}
-            className="flex flex-col gap-3 sm:flex-row"
+            className="flex flex-col gap-2.5 sm:flex-row"
           >
             <Input
               placeholder="Nom du client (ex: Cosmétiques Bio Paris)"
@@ -359,17 +357,17 @@ export default function AgencyFleetPage(): React.ReactElement {
         </CardContent>
       </Card>
 
-      {/* Multi-Store Fleet Table + Filters */}
+      {/* Fleet Table + Filters */}
       <Card>
         <CardHeader>
-          <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+          <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
             <div className="flex flex-wrap gap-1.5">
               {(
                 [
                   ["all", `Toutes (${stores.length})`],
                   ["incidents", `Incidents (${incidentStoresCount})`],
                   ["healthy", `Saines (${healthyStoresCount})`],
-                  ["isolated", `Isolées / Pause`],
+                  ["isolated", "Isolées / Pause"],
                 ] as const
               ).map(([key, label]) => (
                 <Button
@@ -384,13 +382,13 @@ export default function AgencyFleetPage(): React.ReactElement {
             </div>
 
             <div className="relative w-full lg:w-72">
-              <Search className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
+              <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-[#7e899f]" />
               <Input
                 aria-label="Rechercher un client ou domaine"
                 placeholder="Rechercher client ou domaine…"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                className="pl-10"
+                className="pl-9"
               />
             </div>
           </div>
@@ -398,36 +396,41 @@ export default function AgencyFleetPage(): React.ReactElement {
 
         <CardContent>
           {filteredStores.length === 0 ? (
-            <p className="py-10 text-center text-sm text-[#5b6275]">
+            <p className="py-10 text-center text-xs text-[#7e899f]">
               Aucune boutique cliente ne correspond aux critères sélectionnés.
             </p>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
+              <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="border-b border-slate-200/80 text-xs uppercase text-[#5b6275]">
-                    <th className="py-3 pr-4">Client &amp; Domaine</th>
-                    <th className="px-4 py-3">Santé Checkout</th>
-                    <th className="px-4 py-3">Script Tags 2027</th>
-                    <th className="px-4 py-3">Cadence &amp; Dernier Scan</th>
-                    <th className="pl-4 py-3 text-right">Actions &amp; PDF</th>
+                  <tr className="border-b border-[#a3afd3]/10 text-[9px] font-bold uppercase tracking-wider text-[#6f7991]">
+                    <th className="py-2.5 pr-4">Client &amp; Domaine</th>
+                    <th className="px-4 py-2.5">Santé Checkout</th>
+                    <th className="px-4 py-2.5">Script Tags 2027</th>
+                    <th className="px-4 py-2.5">Cadence &amp; Dernier Scan</th>
+                    <th className="py-2.5 pl-4 text-right">
+                      Actions &amp; PDF
+                    </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-[#a3afd3]/8">
                   {filteredStores.map((store) => {
                     const st = statusLabel(store.last_status);
                     const latestRun = latestRunByStore[store.id];
                     return (
-                      <tr key={store.id}>
-                        <td className="py-4 pr-4">
-                          <div className="font-semibold text-[#12141c]">
+                      <tr
+                        key={store.id}
+                        className="transition-colors hover:bg-white/[0.02]"
+                      >
+                        <td className="py-3.5 pr-4">
+                          <div className="font-semibold text-[#edf0f9]">
                             {store.name}
                           </div>
-                          <div className="text-xs text-[#5b6275]">
+                          <div className="text-[11px] text-[#7e899f]">
                             {store.domain}
                           </div>
                         </td>
-                        <td className="px-4 py-4">
+                        <td className="px-4 py-3.5">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <Badge tone={st.tone}>{st.label}</Badge>
                             {store.open_incidents_count > 0 ? (
@@ -437,7 +440,7 @@ export default function AgencyFleetPage(): React.ReactElement {
                             ) : null}
                           </div>
                         </td>
-                        <td className="px-4 py-4 text-xs">
+                        <td className="px-4 py-3.5">
                           {latestRun ? (
                             <Badge
                               tone={
@@ -450,16 +453,16 @@ export default function AgencyFleetPage(): React.ReactElement {
                               2027
                             </Badge>
                           ) : (
-                            <span className="text-slate-400">—</span>
+                            <span className="text-[#68728b]">—</span>
                           )}
                         </td>
-                        <td className="px-4 py-4 text-xs text-[#5b6275]">
-                          <div className="font-medium text-[#12141c]">
+                        <td className="px-4 py-3.5 text-[11px] text-[#7e899f]">
+                          <div className="font-medium text-[#c9d0df]">
                             {formatIntervalLabel(store.check_interval_minutes)}
                           </div>
                           <div>{formatDateTime(store.last_checked_at)}</div>
                         </td>
-                        <td className="pl-4 py-4">
+                        <td className="py-3.5 pl-4">
                           <div className="flex justify-end gap-2">
                             <Button
                               size="sm"
@@ -471,10 +474,8 @@ export default function AgencyFleetPage(): React.ReactElement {
                             </Button>
                             {latestRun ? (
                               <Link
-                                href={`/audit/${encodeURIComponent(
-                                  latestRun.public_token
-                                )}`}
-                                className="inline-flex h-8 items-center gap-1 rounded-full border border-slate-200 bg-white px-3 text-xs font-medium text-[#12141c] hover:bg-slate-50"
+                                href={`/audit/${encodeURIComponent(latestRun.public_token)}`}
+                                className="inline-flex h-8 items-center gap-1 rounded-[11px] border border-[var(--line)] bg-white/[0.03] px-3 text-xs font-semibold text-[#c9cfe0] hover:border-[var(--line-hi)] hover:text-white"
                               >
                                 WebM <ExternalLink className="h-3 w-3" />
                               </Link>

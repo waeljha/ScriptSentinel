@@ -9,6 +9,7 @@ Enforces:
 
 from __future__ import annotations
 
+import ipaddress
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -27,18 +28,59 @@ from app.scanner.models import ScanStatus
 
 logger = structlog.get_logger(__name__)
 
+STALE_IN_FLIGHT_SECONDS = 300
 
-def extract_client_ip(request: Request) -> str:
-    """Extract client IP address from reverse-proxy headers or direct socket peer."""
-    cf_ip = request.headers.get("cf-connecting-ip")
-    if cf_ip and cf_ip.strip():
-        return cf_ip.strip()
-    xff = request.headers.get("x-forwarded-for")
-    if xff and xff.strip():
-        return xff.split(",")[0].strip()
-    if request.client and request.client.host:
-        return request.client.host
-    return "unknown"
+
+def _is_stale_in_flight(run: AuditRun, *, now: datetime) -> bool:
+    if run.status not in {"pending", "running"}:
+        return False
+    ref = now if now.tzinfo else now.replace(tzinfo=UTC)
+    started = run.started_at or run.created_at
+    if started is None:
+        return False
+    started_utc = started if started.tzinfo else started.replace(tzinfo=UTC)
+    return (ref - started_utc).total_seconds() >= STALE_IN_FLIGHT_SECONDS
+
+
+def _is_trusted_proxy(peer_ip: str, trusted_entries: list[str]) -> bool:
+    """Return True iff `peer_ip` matches an explicit IP or CIDR in `trusted_entries`."""
+    if not peer_ip or not trusted_entries:
+        return False
+    cleaned_peer = peer_ip.strip()
+    try:
+        peer_addr = ipaddress.ip_address(cleaned_peer)
+    except ValueError:
+        return cleaned_peer in {e.strip() for e in trusted_entries if e.strip()}
+
+    for raw_entry in trusted_entries:
+        entry = raw_entry.strip()
+        if not entry:
+            continue
+        try:
+            if "/" in entry:
+                if peer_addr in ipaddress.ip_network(entry, strict=False):
+                    return True
+            elif peer_addr == ipaddress.ip_address(entry):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def extract_client_ip(request: Request, *, settings: Settings | None = None) -> str:
+    """Extract client IP, trusting proxy headers ONLY when the peer is in `TRUSTED_PROXY_IPS`."""
+    peer_ip = request.client.host.strip() if (request.client and request.client.host) else ""
+    cfg = settings or getattr(request.app.state, "settings", None) or get_settings()
+    if _is_trusted_proxy(peer_ip, cfg.trusted_proxy_ips):
+        cf_ip = request.headers.get("cf-connecting-ip")
+        if cf_ip and cf_ip.strip():
+            return cf_ip.strip()
+        xff = request.headers.get("x-forwarded-for")
+        if xff and xff.strip():
+            first_hop = xff.split(",")[0].strip()
+            if first_hop:
+                return first_hop
+    return peer_ip or "unknown"
 
 
 class PublicAuditGuard:
@@ -54,6 +96,7 @@ class PublicAuditGuard:
         self._settings = settings or get_settings()
         self._redis_override = redis_client
         self._lazy_redis: Any | None = None
+        self._redis_backoff_until: float = 0.0
         self._http_transport = http_transport
         # In-memory fallback buckets: key -> (count, expires_monotonic)
         self._mem_counters: dict[str, tuple[int, float]] = {}
@@ -64,15 +107,21 @@ class PublicAuditGuard:
             return self._redis_override
         if self._settings.environment == "test":
             return None
+        if time.monotonic() < self._redis_backoff_until:
+            return None
         if self._lazy_redis is None and self._settings.redis_url:
             self._lazy_redis = aioredis.from_url(
                 self._settings.redis_url,
                 encoding="utf-8",
                 decode_responses=True,
-                socket_connect_timeout=1.5,
-                socket_timeout=1.5,
+                protocol=2,
+                socket_connect_timeout=1.0,
+                socket_timeout=1.0,
             )
         return self._lazy_redis
+
+    def _trip_redis_backoff(self) -> None:
+        self._redis_backoff_until = time.monotonic() + 60.0
 
     async def verify_turnstile(
         self,
@@ -129,6 +178,7 @@ class PublicAuditGuard:
                     await redis_conn.expire(key, window_seconds)
                 return count
             except Exception as exc:  # noqa: BLE001 — degrade gracefully to local memory limiter
+                self._trip_redis_backoff()
                 logger.warning("public_audit_redis_ratelimit_fallback", error=str(exc))
 
         now_mono = time.monotonic()
@@ -170,6 +220,22 @@ class PublicAuditGuard:
                 ),
             )
 
+    async def enforce_tenant_registration_rate_limit(self, *, client_ip: str) -> None:
+        """Enforce per-IP rate limiting on `POST /api/v1/tenants` to block mass account creation."""
+        window = self._settings.tenant_create_rate_window_seconds
+        norm_ip = (client_ip or "unknown").strip().lower()
+        count = await self._increment_counter(
+            f"scriptsentinel:rl:tenant_create:ip:{norm_ip}", window
+        )
+        if count > self._settings.tenant_create_rate_limit_per_ip:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=(
+                    "Trop de créations de compte depuis cette adresse IP. "
+                    "Réessayez ultérieurement."
+                ),
+            )
+
     async def find_recent_deduplicated_run(
         self,
         session: AsyncSession,
@@ -195,6 +261,7 @@ class PublicAuditGuard:
                 if isinstance(val, str) and val:
                     cached_run_id = val
             except Exception as exc:  # noqa: BLE001
+                self._trip_redis_backoff()
                 logger.debug("public_audit_redis_dedup_get_warning", error=str(exc))
         else:
             mem_hit = self._mem_dedup.get(cache_key)
@@ -210,6 +277,7 @@ class PublicAuditGuard:
                 if (
                     cached_run is not None
                     and cached_run.status != ScanStatus.ERROR.value
+                    and not _is_stale_in_flight(cached_run, now=ref_now)
                     and not is_public_audit_expired(cached_run, self._settings, now=ref_now)
                 ):
                     return cached_run
@@ -230,7 +298,11 @@ class PublicAuditGuard:
             .limit(1)
         )
         run = (await session.execute(stmt)).scalar_one_or_none()
-        if run is not None and not is_public_audit_expired(run, self._settings, now=ref_now):
+        if (
+            run is not None
+            and not _is_stale_in_flight(run, now=ref_now)
+            and not is_public_audit_expired(run, self._settings, now=ref_now)
+        ):
             await self.record_deduplicated_run(store_domain=norm_domain, run_id=run.id)
             return run
         return None
@@ -247,6 +319,7 @@ class PublicAuditGuard:
                 await redis_conn.set(cache_key, str(run_id), ex=ttl)
                 return
             except Exception as exc:  # noqa: BLE001
+                self._trip_redis_backoff()
                 logger.debug("public_audit_redis_dedup_set_warning", error=str(exc))
 
         self._mem_dedup[cache_key] = (str(run_id), time.monotonic() + ttl)
