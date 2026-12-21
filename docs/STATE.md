@@ -1,5 +1,5 @@
-- Fait : Phase 4/5 DONE — N+1 `/agency` corrigé (`GET /api/v1/stores?include_latest_run=true` via window function SQL), migration `0010_tenant_branding` (`brand_logo_url` HTTPS SSRF + `brand_accent_color`), endpoints `/api/v1/tenants/branding` & `/members*` (RBAC owner), PDF co-brandé + UI équipe `/agency`, alertes unifiées `/dashboard#alertes`, WCAG AA (labels, tablists clavier, focus-trap modales, contrastes `#9bb0a7`+, min `12px`), page `/security` (`ruff`/`mypy`/2 tests + `tsc`/`vitest` 27/27 + `next build` 9/9 OK).
-- En cours : Passage à la Phase 5/5 (script `backend/scripts/benchmark_shopify.py` + suite complète finale).
+- Fait : ALL 5 PHASES DONE — Phase 1 (`5a04e58` sécurité P0/quotas/IP trust/CSP async), Phase 2 (`d58e257` auth cookie HttpOnly/AES-256-GCM/clés scoppées), Phase 3 (`1ea8f9c` onboarding/démo statique/RGPD/UX), Phase 4 (`721c8f3` N+1 `/agency`/PDF co-brandé/équipe/WCAG AA/`/security`), Phase 5 (`backend/scripts/benchmark_shopify.py` + suite finale: Alembic `0010`, `ruff`/`mypy` 71 fichiers, `pytest -v` 177/177, `tsc`/`vitest` 27/27/`next build` 9/9 OK).
+- En cours : Aucun (toutes les 5 phases validées et commitées).
 - Bloqué : Aucun.
-- Prochain checkpoint : Phase 5/5 — créer `backend/scripts/benchmark_shopify.py` (read-only, hors API) + test unitaire, puis exécuter la suite finale complète backend (`alembic upgrade head`, `ruff`, `mypy`, `pytest -v`) et frontend (`tsc`, `vitest`, `next build`).
-- Risques P0/P1 : Aucun bloquant (`0010_tenant_branding (head)` appliquée).
+- Prochain checkpoint : Provisionnement clés prod (`SECRET_KEY`, `TRUSTED_PROXY_IPS`, `STRIPE_*`, `RESEND_API_KEY`, `TURNSTILE_SECRET_KEY`, `S3_*`) + exécution terrain `benchmark_shopify.py` sur boutiques Shopify réelles.
+- Risques P0/P1 : Zéro risque P0/P1 ouvert dans le code ; activer `TRUSTED_PROXY_IPS` et `SECRET_KEY` (>=32 car.) avant déploiement production.
