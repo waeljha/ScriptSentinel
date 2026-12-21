@@ -67,6 +67,7 @@ from app.scanner.models import (
     IncidentSeverity,
     IncidentType,
     JSErrorRecord,
+    ObservedCspHeaders,
     ScanStatus,
     StoreAuditResult,
     ViewportProfile,
@@ -84,6 +85,8 @@ from app.scanner.ssrf_guard import (
     is_bot_challenge,
     is_checkout_url_whitelisted,
 )
+from app.scanner.ssrf_proxy import SSRFEgressProxy
+from app.services.csp_patch_suggester import extract_csp_headers_from_mapping
 
 logger = structlog.get_logger(__name__)
 
@@ -358,6 +361,7 @@ class StoreAuditor:
         duplicate_jquery_detected = False
         winning_recipe: CheckoutFlowRecipe | None = None
         cache_invalidated = False
+        observed_csp_headers: ObservedCspHeaders | None = None
 
         current_step = FunnelStepName.HOME
         checkout_guard_active = False
@@ -403,6 +407,7 @@ class StoreAuditor:
                 blocked_hijack_urls.add(target_url)
             return whitelisted
 
+        use_egress_proxy = self._settings.ssrf_egress_proxy_enabled and context_hook is None
         collector = ViewportTelemetryCollector(
             store_domain=store_domain,
             viewport=viewport_profile,
@@ -412,12 +417,23 @@ class StoreAuditor:
             is_main_frame_navigation=is_main_frame_navigation,
             record_checkout_hop=record_checkout_hop,
             blocked_hijack_urls=blocked_hijack_urls,
+            proxy_enforces_peer_ip=use_egress_proxy,
         )
 
-        async with self._browser_manager.managed_context(
-            viewport=spec,
-            video_dir=video_dir,
-        ) as context:
+        from contextlib import AsyncExitStack
+
+        async with AsyncExitStack() as stack:
+            proxy_url: str | None = None
+            if use_egress_proxy:
+                egress_proxy = SSRFEgressProxy(self._ssrf_guard)
+                proxy_url = await stack.enter_async_context(egress_proxy.running())
+            context = await stack.enter_async_context(
+                self._browser_manager.managed_context(
+                    viewport=spec,
+                    video_dir=video_dir,
+                    proxy_server=proxy_url,
+                )
+            )
             try:
                 if context_hook is not None:
                     await context_hook(context)
@@ -484,6 +500,14 @@ class StoreAuditor:
                 current_step = FunnelStepName.HOME
                 step_t0 = time.perf_counter()
                 home_resp = await page.goto(store_url, wait_until="domcontentloaded")
+                if home_resp is not None:
+                    try:
+                        resp_headers = await home_resp.all_headers()
+                    except PlaywrightError:
+                        resp_headers = home_resp.headers
+                    observed_csp_headers = extract_csp_headers_from_mapping(
+                        resp_headers, source_url=home_resp.url
+                    )
                 await self._settle_page(page)
 
                 if await self._check_password_page(page):
@@ -564,6 +588,14 @@ class StoreAuditor:
                         prod_resp = await page.goto(
                             target_product_url, wait_until="domcontentloaded"
                         )
+                        if prod_resp is not None and observed_csp_headers is None:
+                            try:
+                                prod_headers = await prod_resp.all_headers()
+                            except PlaywrightError:
+                                prod_headers = prod_resp.headers
+                            observed_csp_headers = extract_csp_headers_from_mapping(
+                                prod_headers, source_url=prod_resp.url
+                            )
                         await self._settle_page(page)
                         if await self._check_password_page(page):
                             password_protected = True
@@ -600,6 +632,7 @@ class StoreAuditor:
                             if (
                                 target_variant_id is not None
                                 and "variant=" not in urlparse(page.url).query
+                                and "variant=" not in urlparse(target_product_url).query
                                 and target_handle
                                 and await page.locator('form[action*="/cart/add"]').count() > 0
                             ):
@@ -614,7 +647,7 @@ class StoreAuditor:
                                         validated_pre.normalized_url,
                                         wait_until="domcontentloaded",
                                     )
-                                    await self._settle_page(page, extra_wait_ms=200)
+                                    await self._settle_page(page, extra_wait_ms=150)
                                     await dismiss_modals(page)
                                 except (SSRFBlockedError, PlaywrightError):
                                     pass
@@ -671,8 +704,8 @@ class StoreAuditor:
                                     record_hop=record_checkout_hop,
                                     is_hijack_detected=lambda: checkout_hijack_detected,
                                     cdp_tracker=cdp_tracker,
-                                    cached_recipe=None if cache_invalidated else cached_recipe,
-                                    settle_fn=lambda p: self._settle_page(p, extra_wait_ms=500),
+                                    cached_recipe=cached_recipe,
+                                    settle_fn=lambda p: self._settle_page(p, extra_wait_ms=200),
                                 )
                                 if co_outcome.cache_failed:
                                     cache_invalidated = True
@@ -771,6 +804,14 @@ class StoreAuditor:
                     except PlaywrightError as exc:  # pragma: no cover
                         logger.debug("page_close_warning", error=str(exc))
 
+        if collector.ssrf_violations:
+            bad_url, bad_reason = collector.ssrf_violations[0]
+            raise SSRFBlockedError(
+                f"Playwright connected to blocked peer IP (DNS rebinding protection): {bad_reason}",
+                url=bad_url,
+                reason="blocked_ip",
+            )
+
         scripts_list = list(collector.captured_scripts.values())
         incidents = self._build_incidents(
             viewport=viewport_profile,
@@ -826,13 +867,18 @@ class StoreAuditor:
                 bot_challenge_detected=bot_challenge_detected,
                 password_protected=password_protected,
                 flow_recipe=winning_recipe,
+                observed_csp_headers=observed_csp_headers,
             ),
             cache_invalidated,
         )
 
-    async def _settle_page(self, page: Page, *, extra_wait_ms: int = 350) -> None:
+    async def _settle_page(self, page: Page, *, extra_wait_ms: int = 180) -> None:
         try:
-            await page.wait_for_load_state("networkidle", timeout=4_000)
+            await page.wait_for_load_state("load", timeout=2_200)
+        except PlaywrightError:
+            pass
+        try:
+            await page.wait_for_load_state("networkidle", timeout=750)
         except PlaywrightError:
             pass
         if extra_wait_ms > 0:

@@ -170,6 +170,16 @@ class DetectedIncident(BaseModel):
     evidence: dict[str, Any] = Field(default_factory=dict)
 
 
+class ObservedCspHeaders(BaseModel):
+    """Sanitized Content-Security-Policy response headers captured from live production traffic."""
+
+    enforce_header: str | None = None
+    report_only_header: str | None = None
+    reporting_endpoints: str | None = None
+    source_url: str | None = None
+    captured_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
 class ViewportScanResult(BaseModel):
     """Full audit output for a single device viewport (mobile or desktop)."""
 
@@ -194,6 +204,7 @@ class ViewportScanResult(BaseModel):
     bot_challenge_detected: bool = False
     password_protected: bool = False
     flow_recipe: CheckoutFlowRecipe | None = None
+    observed_csp_headers: ObservedCspHeaders | None = None
 
 
 class StoreAuditResult(BaseModel):
@@ -220,3 +231,4 @@ class StoreAuditResult(BaseModel):
     consensus_retested: bool = False
     consensus_confirmed: bool = False
     flow_recipe: CheckoutFlowRecipe | None = None
+    observed_csp_headers: ObservedCspHeaders | None = None

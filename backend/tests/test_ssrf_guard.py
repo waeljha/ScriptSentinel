@@ -18,8 +18,10 @@ from app.scanner.ssrf_guard import (
     is_deprecated_script_tag_url,
     is_ip_blocked,
     is_native_shopify_domain,
+    parse_ip_literal,
     verify_playwright_response_peer_ip,
 )
+from app.scanner.ssrf_proxy import SSRFEgressProxy
 
 
 async def _public_dns_resolver(hostname: str, port: int) -> list[str]:
@@ -326,3 +328,68 @@ def test_native_shopify_domains_excluded_from_script_tags_and_third_party() -> N
     )
     assert is_dep is True
     assert shop == "kalos-france.myshopify.com"
+
+
+@pytest.mark.parametrize(
+    "bypass_url",
+    [
+        "https://2130706433/",                  # Decimal 127.0.0.1
+        "https://2852039166/latest/meta-data/", # Decimal 169.254.169.254
+        "https://0x7f000001/",                  # Hex 127.0.0.1
+        "https://0x7f.0x0.0x0.0x1/",            # Dotted hex 127.0.0.1
+        "https://0177.0.0.1/",                  # Octal 127.0.0.1
+        "https://127.1/",                       # Shortened 127.0.0.1
+        "https://169.254.43518/",               # Shortened 169.254.169.254
+        "https://100.100.100.200/latest/",      # Alibaba Cloud IMDS
+        "https://[fd00:ec2::254]/latest/",      # AWS IPv6 IMDS
+        "https://[64:ff9b::127.0.0.1]/",        # NAT64 embedded loopback
+        "https://[2002:7f00:0001::]/",          # 6to4 embedded loopback
+        "https://[::127.0.0.1]/",               # IPv4-compatible IPv6
+        "https://metadata.goog/",               # GCP metadata alias
+        "https://127\u30020\u30020\u30021/",    # Fullwidth IDNA dots
+        "https://shop.example.com\\@127.0.0.1/",# Backslash authority confusion
+        "https://0x5db8d822/",                  # Obfuscated hex public IP (93.184.216.34)
+    ],
+)
+async def test_ssrf_blocks_obscure_ip_and_metadata_bypass_forms(bypass_url: str) -> None:
+    guard = SSRFGuard(dns_resolver=_public_dns_resolver)
+    with pytest.raises(SSRFBlockedError):
+        await guard.validate_url(bypass_url)
+
+
+def test_parse_ip_literal_normalizes_obscure_forms() -> None:
+    assert str(parse_ip_literal("2130706433")) == "127.0.0.1"
+    assert str(parse_ip_literal("0x7f000001")) == "127.0.0.1"
+    assert str(parse_ip_literal("0177.0.0.1")) == "127.0.0.1"
+    assert str(parse_ip_literal("127.1")) == "127.0.0.1"
+    assert parse_ip_literal("shop.example.com") is None
+
+
+async def test_ssrf_egress_proxy_blocks_private_connect_and_plain_http() -> None:
+    import asyncio
+
+    async def resolver(hostname: str, port: int) -> list[str]:
+        if hostname == "rebind.internal.test":
+            return ["169.254.169.254"]
+        return ["23.227.38.65"]
+
+    guard = SSRFGuard(dns_resolver=resolver)
+    proxy = SSRFEgressProxy(guard)
+
+    async with proxy.running() as server_url:
+        port = int(server_url.rsplit(":", 1)[1])
+        for raw_req in (
+            b"CONNECT 127.0.0.1:443 HTTP/1.1\r\nHost: 127.0.0.1:443\r\n\r\n",
+            b"CONNECT 169.254.169.254:443 HTTP/1.1\r\nHost: 169.254.169.254:443\r\n\r\n",
+            b"CONNECT 0x7f000001:443 HTTP/1.1\r\nHost: 0x7f000001:443\r\n\r\n",
+            b"CONNECT rebind.internal.test:443 HTTP/1.1\r\nHost: rebind.internal.test:443\r\n\r\n",
+            b"GET http://shop.example.com/ HTTP/1.1\r\nHost: shop.example.com\r\n\r\n",
+        ):
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(raw_req)
+            await writer.drain()
+            resp = await asyncio.wait_for(reader.read(512), timeout=3.0)
+            writer.close()
+            assert b"403 Forbidden" in resp, f"Expected 403 for {raw_req!r}, got {resp!r}"
+
+    assert len(proxy.blocked_targets) == 5

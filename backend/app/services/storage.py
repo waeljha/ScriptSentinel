@@ -1,8 +1,12 @@
-"""S3-compatible object storage client for MinIO (local) and Cloudflare R2 (production).
+"""Private S3-compatible object storage client for MinIO (local) and Cloudflare R2 (production).
 
-All WebM videos, screenshots, and SSIM diff heatmaps under `public/...` align with
-the anonymous read prefix configured by `docker-compose.yml` (`minio-init`) and
-Cloudflare R2 public buckets (0 EUR egress).
+Security invariant:
+- The R2 / MinIO bucket is strictly PRIVATE (zero anonymous public reads).
+- Public free-audit artifacts live under `public/audits/{token}/...` and are served exclusively via
+  short-lived presigned URLs (15 min TTL, 7-day retention).
+- Tenant-owned monitored store artifacts live under
+  `private/tenants/{tenant_id}/stores/{store_id}/runs/{run_id}/...` and `baselines/{store_id}/...`
+  and are only ever exposed through authenticated tenant-scoped short-lived presigned URLs.
 """
 
 from __future__ import annotations
@@ -64,6 +68,37 @@ def build_public_screenshot_key(public_token: str, viewport: str, step: str = "f
 def build_public_diff_key(public_token: str, viewport: str) -> str:
     """Return canonical S3 key for an annotated SSIM diff PNG."""
     return f"public/audits/{public_token}/diff_{viewport}.png"
+
+
+def build_private_video_key(
+    tenant_id: uuid.UUID | str,
+    store_id: uuid.UUID | str,
+    run_id: uuid.UUID | str,
+    viewport: str,
+) -> str:
+    """Return canonical private R2 key for a tenant-owned store run WebM recording."""
+    return f"private/tenants/{tenant_id}/stores/{store_id}/runs/{run_id}/video_{viewport}.webm"
+
+
+def build_private_screenshot_key(
+    tenant_id: uuid.UUID | str,
+    store_id: uuid.UUID | str,
+    run_id: uuid.UUID | str,
+    viewport: str,
+    step: str = "final",
+) -> str:
+    """Return canonical private R2 key for a tenant-owned store run screenshot."""
+    return f"private/tenants/{tenant_id}/stores/{store_id}/runs/{run_id}/screenshot_{viewport}_{step}.png"
+
+
+def build_private_diff_key(
+    tenant_id: uuid.UUID | str,
+    store_id: uuid.UUID | str,
+    run_id: uuid.UUID | str,
+    viewport: str,
+) -> str:
+    """Return canonical private R2 key for a tenant-owned SSIM diff PNG."""
+    return f"private/tenants/{tenant_id}/stores/{store_id}/runs/{run_id}/diff_{viewport}.png"
 
 
 def build_store_baseline_key(store_id: uuid.UUID | str, viewport: str) -> str:
@@ -170,7 +205,7 @@ class S3StorageClient:
         data: bytes,
         *,
         content_type: str = "application/octet-stream",
-        cache_control: str = "public, max-age=86400",
+        cache_control: str = "private, no-store",
     ) -> StoredObject:
         """Upload raw bytes to S3/R2 (or local storage directory) under the specified object key."""
         clean_key = key.lstrip("/")
@@ -233,7 +268,7 @@ class S3StorageClient:
         local_path: Path | str,
         *,
         content_type: str | None = None,
-        cache_control: str = "public, max-age=86400",
+        cache_control: str = "private, no-store",
     ) -> StoredObject:
         """Read a local file and upload it to S3/R2."""
         path = Path(local_path)
@@ -361,7 +396,11 @@ class S3StorageClient:
                 secret_key=self._settings.secret_key,
                 expires_at_ts=exp_ts,
             )
-            return f"{self.get_public_url(clean_key)}?expires={ttl}&exp_ts={exp_ts}&sig={sig}"
+            if clean_key.startswith("public/"):
+                base_url = self.get_public_url(clean_key)
+            else:
+                base_url = f"{self._public_base_url}/private/{clean_key}"
+            return f"{base_url}?expires={ttl}&exp_ts={exp_ts}&sig={sig}"
 
         client = self._client
         assert client is not None

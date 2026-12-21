@@ -73,7 +73,7 @@ async def select_available_variant_option_if_needed(
             candidate = page.locator(sel).nth(int(target_idx))
             await candidate.scroll_into_view_if_needed(timeout=1_500)
             await candidate.click(timeout=2_000)
-            await page.wait_for_timeout(350)
+            await page.wait_for_timeout(160)
             return sel
         except PlaywrightError:
             continue
@@ -122,7 +122,7 @@ async def discover_product_from_catalog_dom(
         first_url = first_url or cand_url
         try:
             await page.goto(cand_url, wait_until="domcontentloaded")
-            await page.wait_for_timeout(1_500)
+            await page.wait_for_timeout(600)
         except PlaywrightError:
             continue
         handle, variant_id = await resolve_available_variant_on_product_page(page)

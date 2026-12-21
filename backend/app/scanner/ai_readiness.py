@@ -35,17 +35,28 @@ async def _request(
     url: str,
     *,
     headers: Mapping[str, str],
+    pin_ip: bool = False,
 ) -> tuple[int, bytes, int]:
-    """Fetch one resource, validating every redirect before following it."""
+    """Fetch one resource, validating every redirect and pinning validated public IP."""
     current_url = url
     for hop in range(MAX_REDIRECTS + 1):
         validated = await guard.validate_url(current_url)
-        request = client.build_request(
-            "GET",
-            validated.normalized_url,
-            headers=headers,
-            timeout=REQUEST_TIMEOUT_SECONDS,
-        )
+        if pin_ip and validated.resolved_ips:
+            request = guard._build_pinned_request(
+                client,
+                "GET",
+                validated,
+                headers=dict(headers),
+                pin_ip=True,
+            )
+            request.extensions["timeout"] = httpx.Timeout(REQUEST_TIMEOUT_SECONDS).as_dict()
+        else:
+            request = client.build_request(
+                "GET",
+                validated.normalized_url,
+                headers=headers,
+                timeout=REQUEST_TIMEOUT_SECONDS,
+            )
         started = time.perf_counter()
         response = await client.send(request, stream=True, follow_redirects=False)
         stream = response.extensions.get("network_stream")
@@ -200,9 +211,27 @@ async def scan_ai_readiness(
             validated = await guard.validate_url(store_url)
             base_url = f"{validated.origin}/"
             robots, llms, homepage = await asyncio.gather(
-                _request(http_client, guard, urljoin(base_url, "robots.txt"), headers=headers),
-                _request(http_client, guard, urljoin(base_url, "llms.txt"), headers=headers),
-                _request(http_client, guard, base_url, headers=headers),
+                _request(
+                    http_client,
+                    guard,
+                    urljoin(base_url, "robots.txt"),
+                    headers=headers,
+                    pin_ip=owns_client,
+                ),
+                _request(
+                    http_client,
+                    guard,
+                    urljoin(base_url, "llms.txt"),
+                    headers=headers,
+                    pin_ip=owns_client,
+                ),
+                _request(
+                    http_client,
+                    guard,
+                    base_url,
+                    headers=headers,
+                    pin_ip=owns_client,
+                ),
                 return_exceptions=True,
             )
             if isinstance(robots, BaseException):

@@ -19,7 +19,11 @@ htmlcov/
 .scan_artifacts/
 .local_storage/
 *.db
+*.db-shm
+*.db-wal
 *.webm
+benchmark.json
+benchmark.md
 
 # Node / Next.js
 node_modules/

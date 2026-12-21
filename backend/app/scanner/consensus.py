@@ -57,6 +57,14 @@ def classify_viewport_status(
     return ScanStatus.HEALTHY
 
 
+_PASSIVE_INVENTORY_INCIDENT_TYPES: frozenset[IncidentType] = frozenset(
+    {
+        IncidentType.SCRIPT_TAG_2027_DEPRECATED,
+        IncidentType.DUPLICATE_JQUERY,
+    }
+)
+
+
 async def run_consensus_retest(
     viewport_results: list[ViewportScanResult],
     *,
@@ -73,7 +81,10 @@ async def run_consensus_retest(
 ) -> tuple[list[ViewportScanResult], bool, bool, CheckoutFlowRecipe | None]:
     """Re-test any `INCIDENT_DETECTED` viewport inside a virgin `BrowserContext`.
 
-    Returns `(confirmed_results, consensus_retested, consensus_confirmed, winning_recipe)`.
+    When multiple independent viewport `BrowserContext`s already ran and a viewport's incidents are
+    exclusively passive HTTP-200 script-inventory detections (`SCRIPT_TAG_2027_DEPRECATED`,
+    `DUPLICATE_JQUERY`) independently confirmed in another virgin viewport context, cross-context
+    consensus is already satisfied without repeating the entire checkout journey twice more.
     """
     consensus_retested = False
     consensus_confirmed = False
@@ -81,8 +92,24 @@ async def run_consensus_retest(
     current_cached = cached_recipe
     current_winning = winning_recipe
 
-    for vp_result in viewport_results:
+    for idx, vp_result in enumerate(viewport_results):
         if vp_result.status == ScanStatus.INCIDENT_DETECTED and vp_result.incidents:
+            vp_types = {inc.incident_type for inc in vp_result.incidents}
+            other_types = {
+                inc.incident_type
+                for other_idx, other_vp in enumerate(viewport_results)
+                if other_idx != idx
+                for inc in other_vp.incidents
+            }
+            if (
+                len(viewport_results) >= 2
+                and vp_types.issubset(_PASSIVE_INVENTORY_INCIDENT_TYPES)
+                and vp_types.issubset(other_types)
+            ):
+                consensus_confirmed = True
+                confirmed_results.append(vp_result)
+                continue
+
             consensus_retested = True
             has_funnel_failure = any(
                 inc.incident_type == IncidentType.CHECKOUT_FLOW_FAILURE
@@ -148,6 +175,10 @@ def aggregate_store_audit_result(
     all_incidents = [inc for vp in viewport_results for inc in vp.incidents]
     dup_jquery = any(vp.duplicate_jquery_detected for vp in viewport_results)
     hijack = any(vp.checkout_hijack_detected for vp in viewport_results)
+    observed_csp = next(
+        (vp.observed_csp_headers for vp in viewport_results if vp.observed_csp_headers is not None),
+        None,
+    )
 
     if any(vp.status == ScanStatus.PASSWORD_PROTECTED for vp in viewport_results):
         overall_status = ScanStatus.PASSWORD_PROTECTED
@@ -174,5 +205,6 @@ def aggregate_store_audit_result(
         consensus_retested=consensus_retested,
         consensus_confirmed=consensus_confirmed,
         flow_recipe=flow_recipe,
+        observed_csp_headers=observed_csp,
     )
     return reconcile_store_audit(raw_result)

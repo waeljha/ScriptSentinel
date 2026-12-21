@@ -18,7 +18,12 @@ from app.config import Settings
 from app.db.base import Base
 from app.db.models import AuditRun, RunTrigger
 from app.scanner.ai_readiness import LLMS_REMEDIATION_HINT
-from app.scanner.models import ScanStatus, StoreAuditResult, ViewportProfile
+from app.scanner.models import (
+    CheckoutFlowRecipe,
+    ScanStatus,
+    StoreAuditResult,
+    ViewportProfile,
+)
 from app.services.audit_pipeline import AuditPipeline
 from app.services.storage import S3StorageClient
 from app.worker.tasks import execute_run_by_id
@@ -190,5 +195,102 @@ async def test_ai_readiness_and_progress_persisted_in_columns_during_mobile_scan
         assert report.ai_readiness.dawn_os2_structured_data is True
         assert report.ai_readiness.mobile_ttfb_ms == 312
         assert report.partial_results.ai_readiness == report.ai_readiness
+
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_sqlite_save_recipe_then_progress_hook_does_not_deadlock(
+    tmp_path: Path,
+) -> None:
+    """Regression test: save_recipe() after mobile_scan must not hold an open SQLite
+    write lock when progress_hook('desktop_scan', 65) opens a second session."""
+    db_file = tmp_path / "sqlite_lock_regression.db"
+    engine = create_async_engine(
+        f"sqlite+aiosqlite:///{db_file.as_posix()}",
+        connect_args={"timeout": 1},
+    )
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+
+    run_id = uuid.uuid4()
+    async with session_factory() as session:
+        session.add(
+            AuditRun(
+                id=run_id,
+                public_token=f"lock-{uuid.uuid4().hex[:10]}",
+                trigger=RunTrigger.PUBLIC_AUDIT.value,
+                store_url="https://locktest.example",
+                store_domain="locktest.example",
+                status="pending",
+                progress_step="queued",
+                progress_percent=5,
+                partial_results={},
+            )
+        )
+        await session.commit()
+
+    class RecipeSavingAuditor:
+        async def audit_store(
+            self,
+            store_url: str,
+            *,
+            flow_repository: Any = None,
+            progress_hook: Any = None,
+            **kwargs: Any,
+        ) -> StoreAuditResult:
+            assert flow_repository is not None
+            assert progress_hook is not None
+            await progress_hook("mobile_scan", 30)
+            await flow_repository.save_recipe(
+                "locktest.example",
+                CheckoutFlowRecipe(
+                    atc_strategy="ajax_cart",
+                    checkout_strategy="direct_checkout",
+                ),
+                store_id=None,
+            )
+            # This opens a second SQLite session; previously deadlocked with `database is locked`.
+            await progress_hook("desktop_scan", 65)
+            await progress_hook("analysis", 85)
+            return StoreAuditResult(
+                store_url=store_url,
+                store_domain="locktest.example",
+                status=ScanStatus.HEALTHY,
+                product_used_url="https://locktest.example/products/item",
+                started_at=datetime.now(UTC),
+                finished_at=datetime.now(UTC),
+                duration_ms=100,
+                viewports=[],
+            )
+
+    settings = Settings(
+        s3_endpoint_url="",
+        s3_access_key_id="",
+        s3_secret_access_key="",
+        local_artifact_dir=str(tmp_path / "artifacts"),
+    )
+    storage = S3StorageClient(settings=settings)
+    pipeline = AuditPipeline(
+        auditor=RecipeSavingAuditor(),  # type: ignore[arg-type]
+        storage=storage,
+        ai_readiness_scanner=_immediate_ai_readiness,
+    )
+
+    final_result = await execute_run_by_id(
+        run_id=run_id,
+        session_factory=session_factory,
+        pipeline=pipeline,
+    )
+    assert final_result["status"] == "healthy"
+
+    async with session_factory() as session:
+        final_run = (
+            await session.execute(select(AuditRun).where(AuditRun.id == run_id))
+        ).scalar_one()
+        assert final_run.status == "healthy"
+        assert final_run.progress_step == "complete"
+        assert final_run.progress_percent == 100
 
     await engine.dispose()

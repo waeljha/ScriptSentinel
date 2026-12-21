@@ -38,6 +38,7 @@ def _make_mobile_headless_hook(
     *,
     telemetry: dict[str, Any],
     inject_unclosable_overlay: bool = False,
+    geolocation_overlay_mode: str | None = None,
 ) -> Any:
     """Serve a mocked Next.js/Storefront-API Shopify store reproducing mobile `390x844` edge cases."""
 
@@ -128,6 +129,31 @@ def _make_mobile_headless_hook(
                     <div id="broken-promo-overlay" data-testid="broken-overlay"
                          style="position:fixed;bottom:0;left:0;right:0;height:260px;z-index:99998;background:#c00;color:#fff;">
                       Broken sticky widget covering CTA without close button
+                    </div>
+                    """
+                elif geolocation_overlay_mode == "svg_and_continue":
+                    blocker_html = """
+                    <div class="geolocation-region-selector_box__JEk2Q" data-testid="storeSelector-component"
+                         id="geo-store-selector"
+                         style="position:fixed;bottom:0;left:0;right:0;height:280px;z-index:202;background:#fff;border-top:1px solid #ccc;padding:16px;">
+                      <button type="button" class="geolocation-region-selector_icon__x1"
+                              style="width:36px;height:36px;float:right;"
+                              onclick="window.__geoClosedViaSvg=true; document.getElementById('geo-store-selector').remove();">
+                        <svg viewBox="0 0 24 24" width="18" height="18"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                      </button>
+                      <p>Looks like you're in France. Stay on this store?</p>
+                      <button type="button" onclick="window.__geoClosedViaContinue=true; document.getElementById('geo-store-selector').remove();">
+                        Continue
+                      </button>
+                    </div>
+                    """
+                elif geolocation_overlay_mode == "persistent_z202":
+                    blocker_html = """
+                    <div class="geolocation-region-selector_box__JEk2Q" data-testid="storeSelector-component"
+                         id="geo-store-selector-persistent"
+                         style="position:fixed;bottom:0;left:0;right:0;height:280px;z-index:202;background:#fff;padding:16px;">
+                      <p>Select your region / store</p>
+                      <button type="button" onclick="window.__geoStubbornCloseAttempted = true;">Continue</button>
                     </div>
                     """
                 await route.fulfill(
@@ -317,3 +343,59 @@ async def test_mobile_genuine_blocking_overlay_detected_without_force_click(
     assert atc_step.error is not None
     assert "broken-promo-overlay" in atc_step.error
     assert "skipped_headless_http_404" in atc_step.error
+
+
+async def test_mobile_geolocation_store_selector_z202_dismissed_and_persistent_isolated(
+    shared_browser_manager: BrowserManager,
+    tmp_path: Path,
+) -> None:
+    """Fixed `z=202` `storeSelector-component` geolocation overlay is dismissed or isolated without ATC false positive."""
+    auditor = StoreAuditor(
+        browser_manager=shared_browser_manager,
+        ssrf_guard=SSRFGuard(dns_resolver=_mock_public_dns),
+    )
+    discovery = ProductDiscoveryResult(
+        status=DiscoveryStatus.FOUND,
+        product_url=HEADLESS_PRODUCT_URL,
+        product_handle=HEADLESS_HANDLE,
+        variant_id=HEADLESS_VARIANT_ID,
+    )
+
+    # 1. Dismissible geolocation storeSelector (SVG close cross + Continue button, pos=fixed, z=202)
+    telemetry_dismiss: dict[str, Any] = {}
+    res_dismiss = await auditor.audit_store(
+        HEADLESS_ORIGIN,
+        viewports=(ViewportProfile.MOBILE,),
+        require_consensus=False,
+        artifacts_root=tmp_path / "geo_dismiss_ok",
+        product_discovery_override=discovery,
+        context_hook=_make_mobile_headless_hook(
+            telemetry=telemetry_dismiss,
+            geolocation_overlay_mode="svg_and_continue",
+        ),
+    )
+    assert res_dismiss.status == ScanStatus.HEALTHY, [
+        (s.step.value, s.success, s.error) for s in res_dismiss.viewport_results[0].steps
+    ]
+    assert res_dismiss.incidents == []
+    assert telemetry_dismiss.get("graphql_mutations", 0) == 1
+
+    # 2. Persistent/stubborn geolocation storeSelector (pos=fixed, z=202) whose button fails to close it:
+    #    must be cleanly isolated without `force=True` and NEVER classified as a broken Add-to-Cart button.
+    telemetry_isolated: dict[str, Any] = {}
+    res_isolated = await auditor.audit_store(
+        HEADLESS_ORIGIN,
+        viewports=(ViewportProfile.MOBILE,),
+        require_consensus=False,
+        artifacts_root=tmp_path / "geo_isolated_ok",
+        product_discovery_override=discovery,
+        context_hook=_make_mobile_headless_hook(
+            telemetry=telemetry_isolated,
+            geolocation_overlay_mode="persistent_z202",
+        ),
+    )
+    assert res_isolated.status == ScanStatus.HEALTHY, [
+        (s.step.value, s.success, s.error) for s in res_isolated.viewport_results[0].steps
+    ]
+    assert res_isolated.incidents == []
+    assert telemetry_isolated.get("graphql_mutations", 0) == 1

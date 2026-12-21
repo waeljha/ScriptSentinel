@@ -213,22 +213,24 @@ async def poll_cart_state_after_click(
     *,
     baseline_badge_count: int | None,
     tracker: HeadlessCartMutationTracker,
-    initial_wait_ms: int = 950,
-    headless_budget_seconds: float = 2.5,
+    initial_wait_ms: int = 320,
+    headless_budget_seconds: float = 2.1,
 ) -> CartStateProof:
-    """Wait for cart update: single `/cart.js` check for Liquid themes, bounded poll for headless SPAs."""
+    """Wait for cart update: fast initial check with bounded poll for AJAX Liquid & headless SPAs."""
+    t_start = time.perf_counter()
     await page.wait_for_timeout(initial_wait_ms)
     proof = await verify_cart_state(
         page,
         baseline_badge_count=baseline_badge_count,
         saw_headless_cart_mutation=tracker.mutation_seen,
     )
-    if proof.has_items or proof.cart_js_supported:
+    if proof.has_items:
         return proof
 
-    deadline = time.perf_counter() + max(0.0, headless_budget_seconds - (initial_wait_ms / 1000.0))
+    budget = 0.85 if proof.cart_js_supported else headless_budget_seconds
+    deadline = t_start + budget
     while time.perf_counter() < deadline:
-        await page.wait_for_timeout(350)
+        await page.wait_for_timeout(240)
         proof = await verify_cart_state(
             page,
             baseline_badge_count=baseline_badge_count,

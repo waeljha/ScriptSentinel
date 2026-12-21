@@ -243,6 +243,7 @@ class BrowserManager:
         *,
         viewport: ViewportSpec,
         video_dir: Path | None = None,
+        proxy_server: str | None = None,
     ) -> BrowserContext:
         """Create a fresh isolated BrowserContext, recycling Chromium if threshold reached."""
         async with self._get_lock():
@@ -260,6 +261,8 @@ class BrowserManager:
             "locale": "en-US",
             "timezone_id": "Europe/Paris",
         }
+        if proxy_server:
+            context_kwargs["proxy"] = {"server": proxy_server}
         if video_dir is not None:
             video_dir.mkdir(parents=True, exist_ok=True)
             context_kwargs["record_video_dir"] = str(video_dir)
@@ -276,6 +279,7 @@ class BrowserManager:
         *,
         viewport: ViewportSpec,
         video_dir: Path | None = None,
+        proxy_server: str | None = None,
     ) -> AsyncIterator[BrowserContext]:
         """Acquire semaphore slot, yield an isolated `BrowserContext`, and guarantee cleanup."""
         semaphore = self._get_semaphore()
@@ -285,6 +289,7 @@ class BrowserManager:
             context = await self.create_ephemeral_context(
                 viewport=viewport,
                 video_dir=video_dir,
+                proxy_server=proxy_server,
             )
             self._active_contexts += 1
             self._peak_active_contexts = max(self._peak_active_contexts, self._active_contexts)

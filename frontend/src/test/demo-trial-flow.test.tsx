@@ -5,6 +5,7 @@ import { SentinelLanding } from "@/components/landing/sentinel-landing";
 import { NewAuditModal } from "@/components/shell/liquid-modals";
 import { WorkspaceProvider } from "@/components/shell/workspace-context";
 import * as api from "@/lib/api";
+import { clearAuthSession } from "@/lib/auth-store";
 
 const pushMock = vi.fn();
 
@@ -19,6 +20,20 @@ describe("SentinelLanding & 1-Free-Audit Demo Flow", () => {
   beforeEach(() => {
     pushMock.mockReset();
     vi.restoreAllMocks();
+    clearAuthSession();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/health")) {
+        return new Response(JSON.stringify({ status: "ok" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ detail: "Unauthorized" }), {
+        status: 401,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
     if (typeof window !== "undefined" && window.localStorage?.clear) {
       window.localStorage.clear();
     }
@@ -144,13 +159,19 @@ describe("SentinelLanding & 1-Free-Audit Demo Flow", () => {
     expect(screen.getAllByText("allbirds.com").length).toBeGreaterThanOrEqual(1);
   });
 
-  it("exposes Hero audit form, mobile login button, and static demo links that do not burn free trial", () => {
+  it("exposes Hero audit form, mobile login button, and static demo links that do not burn free trial", async () => {
     render(
       <WorkspaceProvider>
         <SentinelLanding />
         <NewAuditModal />
       </WorkspaceProvider>
     );
+
+    await waitFor(() => {
+      expect(globalThis.fetch).toHaveBeenCalledWith("/health", {
+        cache: "no-store",
+      });
+    });
 
     // Hero embeds InstantAuditForm directly
     expect(

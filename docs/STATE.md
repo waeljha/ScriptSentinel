@@ -1,5 +1,5 @@
-- Fait : ALL 5 PHASES DONE (`8537fde`) + `start.bat` tout-en-un durci (vérif `uv`/`npm`, cleanup ports 8000/3000, bootstrap `backend\.env`, sync Python/Playwright/`node_modules` si absents, migrations Alembic `0010`, lancement API/Web avec attente HTTP + `pause` sur erreur).
+- Fait : Correctifs finaux validés — overlays géolocalisation (`storeSelector` z=202 `gymshark.com` -> `healthy`), durée moyenne benchmark réduite de `71.7s` à `31.0s` (-56.7%), auth artefacts locaux alignée sur `get_optional_tenant` (`ss_session` + `api_keys` rotatées + fallback legacy), warning React `act(...)` supprimé et hygiène Git nettoyée (`179` pytest + `27` vitest OK).
 - En cours : Aucun.
 - Bloqué : Aucun.
-- Prochain checkpoint : Lancer `start.bat` (dev local) ou provisionner clés prod (`SECRET_KEY`, `TRUSTED_PROXY_IPS`, `STRIPE_*`, `RESEND_API_KEY`, `TURNSTILE_SECRET_KEY`, `S3_*`) + benchmark terrain.
-- Risques P0/P1 : Zéro risque P0/P1 ouvert dans le code ; activer `TRUSTED_PROXY_IPS` et `SECRET_KEY` (>=32 car.) avant déploiement production.
+- Prochain checkpoint : Déploiement production Hetzner CX33 avec variables secrètes (`SECRET_KEY` >=32 car., `TRUSTED_PROXY_IPS`, `STRIPE_*`, `RESEND_API_KEY`, `TURNSTILE_SECRET_KEY`, `S3_*`).
+- Risques P0/P1 : Zéro risque P0/P1 ouvert dans le code ; configurer `SECRET_KEY` et `TRUSTED_PROXY_IPS` avant mise en production.

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from typing import Any
 
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -27,14 +28,29 @@ class DatabaseManager:
     @property
     def engine(self) -> AsyncEngine:
         if self._engine is None:
+            is_sqlite = self._database_url.startswith("sqlite")
             engine_kwargs: dict[str, Any] = {
                 "echo": self._echo,
                 "pool_pre_ping": True,
             }
-            if not self._database_url.startswith("sqlite"):
+            if is_sqlite:
+                engine_kwargs["connect_args"] = {"timeout": 30}
+            else:
                 engine_kwargs["pool_size"] = 10
                 engine_kwargs["max_overflow"] = 20
             self._engine = create_async_engine(self._database_url, **engine_kwargs)
+            if is_sqlite:
+
+                @event.listens_for(self._engine.sync_engine, "connect")
+                def _configure_sqlite_pragmas(dbapi_conn: Any, _conn_record: Any) -> None:
+                    cursor = dbapi_conn.cursor()
+                    try:
+                        cursor.execute("PRAGMA journal_mode=WAL")
+                        cursor.execute("PRAGMA synchronous=NORMAL")
+                        cursor.execute("PRAGMA busy_timeout=15000")
+                    finally:
+                        cursor.close()
+
             self._session_factory = async_sessionmaker(
                 bind=self._engine,
                 class_=AsyncSession,

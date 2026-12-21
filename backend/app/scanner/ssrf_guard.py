@@ -19,22 +19,28 @@ DNSResolver = Callable[[str, int], Awaitable[list[str]]]
 BLOCKED_NETWORKS: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = (
     ipaddress.ip_network("0.0.0.0/8"),
     ipaddress.ip_network("10.0.0.0/8"),
-    ipaddress.ip_network("100.64.0.0/10"),      # Carrier-Grade NAT (RFC 6598)
+    ipaddress.ip_network("100.64.0.0/10"),      # Carrier-Grade NAT (RFC 6598) & Alibaba IMDS 100.100.100.200
+    ipaddress.ip_network("100.100.100.200/32"), # Alibaba Cloud Metadata
     ipaddress.ip_network("127.0.0.0/8"),        # IPv4 loopback
-    ipaddress.ip_network("169.254.0.0/16"),     # Link-local / Cloud metadata (AWS/GCP/Azure)
+    ipaddress.ip_network("169.254.0.0/16"),     # Link-local / Cloud metadata (AWS/GCP/Azure/ECS)
     ipaddress.ip_network("172.16.0.0/12"),      # RFC 1918 private
     ipaddress.ip_network("192.0.0.0/24"),       # IETF protocol assignments
     ipaddress.ip_network("192.0.2.0/24"),       # TEST-NET-1
+    ipaddress.ip_network("192.88.99.0/24"),     # 6to4 Relay Anycast
     ipaddress.ip_network("192.168.0.0/16"),     # RFC 1918 private
     ipaddress.ip_network("198.18.0.0/15"),      # Benchmarking
     ipaddress.ip_network("198.51.100.0/24"),    # TEST-NET-2
     ipaddress.ip_network("203.0.113.0/24"),     # TEST-NET-3
     ipaddress.ip_network("224.0.0.0/4"),        # Multicast
     ipaddress.ip_network("240.0.0.0/4"),        # Reserved / Broadcast
-    ipaddress.ip_network("::/128"),             # IPv6 unspecified
+    ipaddress.ip_network("::/96"),              # IPv4-compatible IPv6 (deprecated) + :: & ::1
     ipaddress.ip_network("::1/128"),            # IPv6 loopback
-    ipaddress.ip_network("fc00::/7"),           # IPv6 Unique Local Address (ULA)
+    ipaddress.ip_network("64:ff9b::/96"),       # NAT64 Well-Known Prefix (RFC 6052)
+    ipaddress.ip_network("64:ff9b:1::/48"),     # NAT64 Local-Use Prefix (RFC 8215)
+    ipaddress.ip_network("100::/64"),           # IPv6 Discard-Only
+    ipaddress.ip_network("fc00::/7"),           # IPv6 ULA (includes AWS IPv6 IMDS fd00:ec2::254)
     ipaddress.ip_network("fe80::/10"),          # IPv6 Link-local
+    ipaddress.ip_network("fec0::/10"),          # IPv6 Site-local (deprecated)
     ipaddress.ip_network("ff00::/8"),           # IPv6 Multicast
     ipaddress.ip_network("2001:db8::/32"),      # IPv6 Documentation
 )
@@ -46,7 +52,11 @@ BLOCKED_HOSTNAMES: frozenset[str] = frozenset(
         "ip6-localhost",
         "ip6-loopback",
         "metadata.google.internal",
+        "metadata.goog",
         "metadata",
+        "metadata.azure.internal",
+        "instance-data",
+        "instance-data.ec2.internal",
     }
 )
 
@@ -194,18 +204,95 @@ class ValidatedURL:
     resolved_ips: tuple[str, ...]
 
 
+def _parse_int_part(part: str) -> int | None:
+    """Parse a single POSIX inet_aton numeric component (decimal, 0x hex, or leading-0 octal)."""
+    if not part:
+        return None
+    low = part.lower()
+    try:
+        if low.startswith("0x"):
+            if len(low) == 2:
+                return None
+            return int(low, 16)
+        if len(low) > 1 and low.startswith("0"):
+            return int(low, 8)
+        if low.isdigit():
+            return int(low, 10)
+    except ValueError:
+        return None
+    return None
+
+
+def parse_ip_literal(hostname: str) -> IPAddress | None:
+    """Parse standard AND non-standard (decimal/hex/octal/shortened) IP literals.
+
+    Detects SSRF bypasses such as `2130706433`, `0x7f000001`, `0177.0.0.1`,
+    `127.1`, `169.254.43518`, `[::ffff:127.0.0.1]`, or `::ffff:7f00:1`.
+    """
+    cleaned = (hostname or "").strip().strip("[]").split("%", 1)[0]
+    if not cleaned:
+        return None
+
+    # 1. Standard IPv4 / IPv6
+    try:
+        return ipaddress.ip_address(cleaned)
+    except ValueError:
+        pass
+
+    # 2. POSIX inet_aton forms: 1..4 numeric parts (decimal, hex 0x..., octal 0...)
+    parts = cleaned.split(".")
+    if 1 <= len(parts) <= 4:
+        nums: list[int] = []
+        for part in parts:
+            parsed_num = _parse_int_part(part)
+            if parsed_num is None or parsed_num < 0:
+                return None
+            nums.append(parsed_num)
+
+        value: int
+        if len(nums) == 1:
+            if nums[0] > 0xFFFFFFFF:
+                return None
+            value = nums[0]
+        elif len(nums) == 2:
+            if nums[0] > 0xFF or nums[1] > 0xFFFFFF:
+                return None
+            value = (nums[0] << 24) | nums[1]
+        elif len(nums) == 3:
+            if nums[0] > 0xFF or nums[1] > 0xFF or nums[2] > 0xFFFF:
+                return None
+            value = (nums[0] << 24) | (nums[1] << 16) | nums[2]
+        else:
+            if any(n > 0xFF for n in nums):
+                return None
+            value = (nums[0] << 24) | (nums[1] << 16) | (nums[2] << 8) | nums[3]
+        return ipaddress.IPv4Address(value)
+
+    return None
+
+
 def is_ip_blocked(raw_ip: str) -> tuple[bool, str | None]:
     """Return (True, reason) if an IP address is private, loopback, link-local, or reserved."""
-    try:
-        ip_obj: IPAddress = ipaddress.ip_address(raw_ip)
-    except ValueError:
+    ip_obj = parse_ip_literal(raw_ip)
+    if ip_obj is None:
         return True, f"Invalid IP address: {raw_ip}"
 
-    # Unwrap IPv4-mapped IPv6 addresses like ::ffff:127.0.0.1 or ::ffff:169.254.169.254
-    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
-        mapped_blocked, mapped_reason = is_ip_blocked(str(ip_obj.ipv4_mapped))
-        if mapped_blocked:
-            return True, f"IPv4-mapped IPv6 blocked ({mapped_reason})"
+    # Unwrap IPv6 transition/encapsulation forms (IPv4-mapped, 6to4, Teredo, NAT64)
+    if isinstance(ip_obj, ipaddress.IPv6Address):
+        if ip_obj.ipv4_mapped is not None:
+            mapped_blocked, mapped_reason = is_ip_blocked(str(ip_obj.ipv4_mapped))
+            if mapped_blocked:
+                return True, f"IPv4-mapped IPv6 blocked ({mapped_reason})"
+        if ip_obj.sixtofour is not None:
+            s64_blocked, s64_reason = is_ip_blocked(str(ip_obj.sixtofour))
+            if s64_blocked:
+                return True, f"6to4 IPv6 blocked ({s64_reason})"
+        if ip_obj.teredo is not None:
+            server_ip, client_ip = ip_obj.teredo
+            for embedded in (server_ip, client_ip):
+                t_blocked, t_reason = is_ip_blocked(str(embedded))
+                if t_blocked:
+                    return True, f"Teredo IPv6 blocked ({t_reason})"
 
     for net in BLOCKED_NETWORKS:
         if ip_obj.version == net.version and ip_obj in net:
@@ -222,6 +309,13 @@ def is_ip_blocked(raw_ip: str) -> tuple[bool, str | None]:
         return True, f"IP {ip_obj} is non-public (private/loopback/link-local/reserved)"
 
     return False, None
+
+
+def _prioritize_ipv4_first(ips: list[str] | tuple[str, ...]) -> tuple[str, ...]:
+    """Order validated public IPs with IPv4 first so IPv4-only hosts don't stall on IPv6."""
+    ipv4 = [ip for ip in ips if ":" not in ip]
+    ipv6 = [ip for ip in ips if ":" in ip]
+    return tuple(ipv4 + ipv6)
 
 
 async def default_dns_resolver(hostname: str, port: int) -> list[str]:
@@ -260,10 +354,18 @@ class SSRFGuard:
         self._allowed_ports = allowed_ports
 
     async def validate_url(self, raw_url: str) -> ValidatedURL:
-        """Validate scheme, hostname, port, and every resolved IP address."""
+        """Validate scheme, hostname, port, obscure IP literals, and every resolved IP address."""
         candidate = (raw_url or "").strip()
         if not candidate:
             raise SSRFBlockedError("Empty URL provided.", url=raw_url, reason="empty_url")
+
+        # Reject control characters, whitespace, or backslash authority confusion
+        if any(ord(ch) < 32 or ch in {"\\", "\x7f"} for ch in candidate):
+            raise SSRFBlockedError(
+                "URL contains forbidden control characters or backslashes.",
+                url=candidate,
+                reason="malformed_url",
+            )
 
         parsed = urlparse(candidate)
         scheme = (parsed.scheme or "").lower()
@@ -274,23 +376,33 @@ class SSRFGuard:
                 reason="invalid_scheme",
             )
 
-        if parsed.username or parsed.password:
+        if parsed.username or parsed.password or "@" in (parsed.netloc or ""):
             raise SSRFBlockedError(
                 "URLs containing embedded credentials are forbidden.",
                 url=candidate,
                 reason="embedded_credentials",
             )
 
-        hostname = (parsed.hostname or "").strip().lower().rstrip(".")
-        if not hostname:
+        raw_hostname = (parsed.hostname or "").strip().lower().rstrip(".")
+        if not raw_hostname:
             raise SSRFBlockedError(
                 "URL must specify a valid hostname.",
                 url=candidate,
                 reason="missing_hostname",
             )
 
+        # Normalize Unicode/IDNA (blocks fullwidth dots like 127。0。0。1 & homoglyph tricks)
+        try:
+            hostname = raw_hostname.encode("idna").decode("ascii").lower().rstrip(".")
+        except UnicodeError as exc:
+            raise SSRFBlockedError(
+                f"Invalid IDNA hostname '{raw_hostname}': {exc}",
+                url=candidate,
+                reason="invalid_hostname",
+            ) from exc
+
         if hostname in BLOCKED_HOSTNAMES or hostname.endswith(
-            (".localhost", ".local", ".internal")
+            (".localhost", ".local", ".internal", ".home.arpa")
         ):
             raise SSRFBlockedError(
                 f"Hostname '{hostname}' is blocked by SSRF policy.",
@@ -314,22 +426,25 @@ class SSRFGuard:
                 reason="blocked_port",
             )
 
-        # If hostname is an IP literal, validate it immediately without DNS lookup
-        try:
-            ipaddress.ip_address(hostname)
-            is_ip_literal = True
-        except ValueError:
-            is_ip_literal = False
-
-        if is_ip_literal:
-            blocked, reason = is_ip_blocked(hostname)
+        # Detect standard AND obscure (decimal/hex/octal/shortened) IP literals immediately
+        parsed_literal = parse_ip_literal(hostname)
+        if parsed_literal is not None:
+            canonical_ip = str(parsed_literal)
+            blocked, reason = is_ip_blocked(canonical_ip)
             if blocked:
                 raise SSRFBlockedError(
-                    reason or f"IP literal '{hostname}' is blocked.",
+                    reason or f"IP literal '{hostname}' ({canonical_ip}) is blocked.",
                     url=candidate,
                     reason="blocked_ip",
                 )
-            resolved_ips = [hostname]
+            # Reject non-canonical obfuscated public IP literals too (e.g. hex/octal/decimal)
+            if canonical_ip != hostname.strip("[]"):
+                raise SSRFBlockedError(
+                    f"Obfuscated IP literal '{hostname}' is forbidden.",
+                    url=candidate,
+                    reason="obfuscated_ip",
+                )
+            resolved_ips = [canonical_ip]
         else:
             try:
                 resolved_ips = await asyncio.wait_for(
@@ -365,7 +480,8 @@ class SSRFGuard:
                         reason="blocked_ip",
                     )
 
-        netloc = hostname if port == 443 else f"{hostname}:{port}"
+        formatted_host = f"[{hostname}]" if ":" in hostname else hostname
+        netloc = formatted_host if port == 443 else f"{formatted_host}:{port}"
         normalized_path = parsed.path or "/"
         normalized_url = urlunparse(
             ("https", netloc, normalized_path, parsed.params, parsed.query, "")
@@ -377,8 +493,72 @@ class SSRFGuard:
             origin=origin,
             hostname=hostname,
             port=port,
-            resolved_ips=tuple(resolved_ips),
+            resolved_ips=_prioritize_ipv4_first(resolved_ips),
         )
+
+    @staticmethod
+    def _build_pinned_request(
+        http_client: httpx.AsyncClient,
+        method: str,
+        validated: ValidatedURL,
+        *,
+        headers: dict[str, str] | None = None,
+        json_body: Any | None = None,
+        content: bytes | None = None,
+        pin_ip: bool = False,
+    ) -> httpx.Request:
+        """Build an httpx Request optionally pinning the TCP target to the validated public IP."""
+        req_headers = dict(headers or {})
+        target_url = validated.normalized_url
+        extensions: dict[str, Any] = {}
+
+        if pin_ip and validated.resolved_ips:
+            pinned_ip = validated.resolved_ips[0]
+            ip_host = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
+            ip_netloc = ip_host if validated.port == 443 else f"{ip_host}:{validated.port}"
+            parsed = urlparse(validated.normalized_url)
+            target_url = urlunparse(
+                ("https", ip_netloc, parsed.path or "/", parsed.params, parsed.query, "")
+            )
+            host_header = (
+                validated.hostname
+                if validated.port == 443
+                else f"{validated.hostname}:{validated.port}"
+            )
+            req_headers.setdefault("Host", host_header)
+            extensions["sni_hostname"] = validated.hostname
+
+        if content is not None:
+            return http_client.build_request(
+                method,
+                target_url,
+                headers=req_headers,
+                content=content,
+                extensions=extensions or None,
+            )
+        return http_client.build_request(
+            method,
+            target_url,
+            headers=req_headers,
+            json=json_body,
+            extensions=extensions or None,
+        )
+
+    @staticmethod
+    async def _verify_response_peer_ip(response: httpx.Response, *, url: str) -> None:
+        stream = response.extensions.get("network_stream")
+        if stream is not None and hasattr(stream, "get_extra_info"):
+            peername = stream.get_extra_info("peername")
+            if isinstance(peername, tuple) and peername:
+                peer_ip = str(peername[0]).split("%", 1)[0]
+                peer_blocked, peer_reason = is_ip_blocked(peer_ip)
+                if peer_blocked:
+                    await response.aclose()
+                    raise SSRFBlockedError(
+                        f"Connected peer IP blocked (DNS rebinding protection): {peer_reason}",
+                        url=url,
+                        reason="blocked_ip",
+                    )
 
     async def safe_get(
         self,
@@ -389,7 +569,7 @@ class SSRFGuard:
         timeout: float = 15.0,
         max_redirects: int = 5,
     ) -> httpx.Response:
-        """Perform an HTTP GET validating every redirect hop against SSRF rules."""
+        """Perform an HTTP GET validating every redirect hop and pinning the validated public IP."""
         owns_client = client is None
         http_client = client or httpx.AsyncClient(
             follow_redirects=False,
@@ -401,32 +581,32 @@ class SSRFGuard:
         try:
             for hop in range(max_redirects + 1):
                 validated = await self.validate_url(current_url)
-                response = await http_client.get(
-                    validated.normalized_url,
-                    headers=headers,
-                    follow_redirects=False,
-                )
-                stream = response.extensions.get("network_stream")
-                if stream is not None and hasattr(stream, "get_extra_info"):
-                    peername = stream.get_extra_info("peername")
-                    if isinstance(peername, tuple) and peername:
-                        peer_ip = str(peername[0]).split("%", 1)[0]
-                        peer_blocked, peer_reason = is_ip_blocked(peer_ip)
-                        if peer_blocked:
-                            await response.aclose()
-                            raise SSRFBlockedError(
-                                f"Connected peer IP blocked (DNS rebinding protection): {peer_reason}",
-                                url=validated.normalized_url,
-                                reason="blocked_ip",
-                            )
+                if owns_client:
+                    req = self._build_pinned_request(
+                        http_client,
+                        "GET",
+                        validated,
+                        headers=headers,
+                        pin_ip=True,
+                    )
+                    response = await http_client.send(req, follow_redirects=False)
+                else:
+                    response = await http_client.get(
+                        validated.normalized_url,
+                        headers=headers,
+                        follow_redirects=False,
+                    )
+                await self._verify_response_peer_ip(response, url=validated.normalized_url)
                 if response.is_redirect and "location" in response.headers:
                     if hop == max_redirects:
+                        await response.aclose()
                         raise SSRFBlockedError(
                             f"Exceeded maximum redirects ({max_redirects}).",
                             url=current_url,
                             reason="too_many_redirects",
                         )
                     location = response.headers["location"]
+                    await response.aclose()
                     current_url = urljoin(validated.normalized_url, location)
                     continue
                 return response
@@ -435,6 +615,63 @@ class SSRFGuard:
                 url=current_url,
                 reason="too_many_redirects",
             )
+        finally:
+            if owns_client:
+                await http_client.aclose()
+
+    async def safe_post(
+        self,
+        url: str,
+        *,
+        json_body: Any | None = None,
+        content: bytes | None = None,
+        client: httpx.AsyncClient | None = None,
+        headers: dict[str, str] | None = None,
+        timeout: float = 10.0,
+    ) -> httpx.Response:
+        """Perform a redirect-disabled SSRF-guarded HTTPS POST with IP pinning & peer-IP check."""
+        validated = await self.validate_url(url)
+        owns_client = client is None
+        http_client = client or httpx.AsyncClient(
+            follow_redirects=False,
+            timeout=timeout,
+            http2=False,
+        )
+        try:
+            if owns_client:
+                req = self._build_pinned_request(
+                    http_client,
+                    "POST",
+                    validated,
+                    headers=headers,
+                    json_body=json_body,
+                    content=content,
+                    pin_ip=True,
+                )
+                response = await http_client.send(req, follow_redirects=False)
+            elif content is not None:
+                response = await http_client.post(
+                    validated.normalized_url,
+                    content=content,
+                    headers=headers,
+                    follow_redirects=False,
+                )
+            else:
+                response = await http_client.post(
+                    validated.normalized_url,
+                    json=json_body,
+                    headers=headers,
+                    follow_redirects=False,
+                )
+            await self._verify_response_peer_ip(response, url=validated.normalized_url)
+            if response.is_redirect:
+                await response.aclose()
+                raise SSRFBlockedError(
+                    "HTTP redirects are forbidden on outbound webhook POST requests.",
+                    url=validated.normalized_url,
+                    reason="redirect_forbidden",
+                )
+            return response
         finally:
             if owns_client:
                 await http_client.aclose()

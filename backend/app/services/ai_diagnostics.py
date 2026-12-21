@@ -46,6 +46,34 @@ SEVERITY_RANK: dict[IncidentSeverity, int] = {
 }
 
 
+class DiagnosticIssue(BaseModel):
+    """Évaluation structurée d'un problème détecté (vue simple + détails dépliables)."""
+
+    id: str = Field(min_length=2, max_length=80)
+    title: str = Field(min_length=3, max_length=240)
+    severity: IncidentSeverity
+    risk_score: int = Field(ge=1, le=10)
+    urgency: str = Field(min_length=2, max_length=120)
+    impact_area: str = Field(min_length=2, max_length=120)
+    effort: str = Field(min_length=2, max_length=120)
+    simple_summary: str = Field(min_length=5, max_length=600)
+    business_impact: str = Field(min_length=5, max_length=600)
+    technical_cause: str = Field(min_length=5, max_length=900)
+    affected_items: list[str] = Field(default_factory=list)
+    remediation_steps: list[str] = Field(default_factory=list)
+    technical_details: list[str] = Field(default_factory=list)
+
+
+class DiagnosticOverallAssessment(BaseModel):
+    """Évaluation globale simple du niveau de risque de la boutique."""
+
+    verdict: str = Field(min_length=3, max_length=160)
+    risk_score: int = Field(ge=1, le=10)
+    urgency: str = Field(min_length=2, max_length=120)
+    sales_impact: str = Field(min_length=3, max_length=240)
+    issue_count: int = Field(ge=0)
+
+
 class AIDiagnosticPayload(BaseModel):
     """Strict JSON schema expected from the LLM (validated via Pydantic v2)."""
 
@@ -56,6 +84,8 @@ class AIDiagnosticPayload(BaseModel):
     affected_apps: list[str] = Field(default_factory=list)
     remediation_steps: list[str] = Field(min_length=1, max_length=10)
     script_tag_2027_action_plan: list[str] = Field(default_factory=list)
+    overall_assessment: DiagnosticOverallAssessment | None = None
+    issues: list[DiagnosticIssue] = Field(default_factory=list)
     confidence: float = Field(ge=0.0, le=1.0)
 
 
@@ -67,23 +97,26 @@ class AIDiagnosticReport(AIDiagnosticPayload):
     invoked_ai: bool
 
 
-SYSTEM_PROMPT = """You are ScriptSentinel's Principal Shopify Security & Storefront Reliability Engineer.
-Analyze the provided synthetic audit evidence (checkout redirects, SHA-256 script mutations,
-Shopify March 1, 2027 deprecated Script Tags `?shop=...myshopify.com`, broken 404/410 scripts,
-uncaught JS errors, duplicate jQuery, and SSIM visual regression scores).
+SYSTEM_PROMPT = """Tu es l'ingénieur principal sécurité et fiabilité Shopify de ScriptSentinel.
+Analyse les preuves d'audit fournies (redirections checkout, mutations SHA-256,
+Script Tags Shopify obsolètes `?shop=...myshopify.com` avant le 1er mars 2027,
+scripts cassés 404/410/ORB, erreurs JS, doublons jQuery, régression visuelle SSIM).
 
-Return ONLY a valid JSON object matching this exact schema:
+Rédige TOUTE ta réponse en FRANÇAIS CLAIR ET SIMPLE, compréhensible par un e-commerçant non technique,
+tout en gardant les noms d'apps et domaines exacts dans les détails techniques.
+
+Retourne UNIQUEMENT un objet JSON valide correspondant exactement à ce schéma :
 {
-  "executive_summary": "2-3 concise sentences summarizing the primary risk and store state.",
-  "business_impact": "Direct revenue, conversion, compliance, or security impact for the merchant.",
-  "root_cause": "Technical root cause citing exact domains, app names, SHA-256 changes, or errors.",
+  "executive_summary": "1 à 2 phrases simples en français résumant la situation et le risque principal.",
+  "business_impact": "Impact concret sur les ventes, la vitesse, la sécurité ou la conformité 2027 en français simple.",
+  "root_cause": "Cause technique claire en français citant les domaines, apps ou erreurs exacts.",
   "severity_assessment": "critical" | "high" | "medium" | "low",
-  "affected_apps": ["list of implicated Shopify app names or domains"],
-  "remediation_steps": ["ordered concrete steps a merchant or Shopify developer can execute now"],
-  "script_tag_2027_action_plan": ["migration steps for any ?shop= Script Tags before March 1, 2027"],
+  "affected_apps": ["liste des applications ou domaines impliqués"],
+  "remediation_steps": ["étapes concrètes et ordonnées en français que le marchand peut suivre"],
+  "script_tag_2027_action_plan": ["étapes de migration des Script Tags ?shop= avant le 1er mars 2027"],
   "confidence": 0.85
 }
-Do not include markdown fences or commentary outside the JSON object."""
+Ne mets ni balises markdown ni commentaire autour du JSON."""
 
 
 def should_invoke_diagnostics(
@@ -335,6 +368,83 @@ def _build_evidence_context(
     }
 
 
+def _humanize_failure_reason_fr(reason: str) -> str:
+    """Traduire une erreur réseau/HTTP technique en explication simple en français."""
+    raw = (reason or "").strip()
+    upper = raw.upper()
+    if "ERR_BLOCKED_BY_ORB" in upper:
+        return "bloqué par la sécurité du navigateur (ERR_BLOCKED_BY_ORB)"
+    if "ERR_BLOCKED_BY_CLIENT" in upper:
+        return "bloqué par un filtre navigateur (ERR_BLOCKED_BY_CLIENT)"
+    if "ERR_NAME_NOT_RESOLVED" in upper:
+        return "domaine introuvable — service arrêté ou supprimé"
+    if "TIMED_OUT" in upper or "TIMEOUT" in upper:
+        return "serveur trop lent ou inaccessible (délai dépassé)"
+    if "ERR_CONNECTION_REFUSED" in upper:
+        return "connexion refusée par le serveur tiers"
+    if "ERR_CERT" in upper or "ERR_SSL" in upper:
+        return "certificat de sécurité SSL invalide"
+    if "404" in upper or "410" in upper:
+        return f"fichier introuvable ({raw}) — application probablement désinstallée"
+    if "403" in upper:
+        return "accès refusé par le serveur tiers (HTTP 403)"
+    if upper.startswith("HTTP 5"):
+        return f"erreur interne du serveur tiers ({raw})"
+    if not raw or raw.lower() == "network request failed":
+        return "échec de chargement réseau"
+    return raw
+
+
+def _device_label_fr(device: str) -> str:
+    low = (device or "").strip().lower()
+    if low == "mobile":
+        return "mobile"
+    if low == "desktop":
+        return "ordinateur"
+    return low or "mobile"
+
+
+def _compute_overall_assessment(
+    issues: list[DiagnosticIssue],
+    highest_severity: IncidentSeverity,
+) -> DiagnosticOverallAssessment:
+    """Compute a plain-French overall risk verdict & score from individual issues."""
+    max_score = max((issue.risk_score for issue in issues), default=4)
+    issue_count = len(issues)
+
+    if highest_severity == IncidentSeverity.CRITICAL or max_score >= 9:
+        return DiagnosticOverallAssessment(
+            verdict="Action immédiate requise",
+            risk_score=max_score,
+            urgency="Immédiate (aujourd'hui)",
+            sales_impact="Élevé — risque direct sur les paiements ou les commandes",
+            issue_count=issue_count,
+        )
+    if highest_severity == IncidentSeverity.HIGH or max_score >= 7:
+        return DiagnosticOverallAssessment(
+            verdict="À corriger rapidement",
+            risk_score=max_score,
+            urgency="Sous 7 jours",
+            sales_impact="Modéré à élevé — sécurité ou continuité Shopify à sécuriser",
+            issue_count=issue_count,
+        )
+    if highest_severity == IncidentSeverity.MEDIUM or max_score >= 5:
+        return DiagnosticOverallAssessment(
+            verdict="Points d'attention à planifier",
+            risk_score=max_score,
+            urgency="Sous 30 jours",
+            sales_impact="Modéré — ralentissements, erreurs ou mise en conformité 2027",
+            issue_count=issue_count,
+        )
+    return DiagnosticOverallAssessment(
+        verdict="Risque faible — à surveiller",
+        risk_score=max_score,
+        urgency="Non urgente",
+        sales_impact="Faible — aucun blocage immédiat du parcours d'achat",
+        issue_count=issue_count,
+    )
+
+
 def build_deterministic_diagnostic(
     audit: StoreAuditResult,
     incidents: list[DetectedIncident],
@@ -342,7 +452,7 @@ def build_deterministic_diagnostic(
     security_diff: SecurityDiffResult | None = None,
     visual_diffs: dict[str, VisualDiffResult] | None = None,
 ) -> AIDiagnosticReport:
-    """Comprehensive rule-based Shopify diagnostic engine (zero external dependency)."""
+    """Moteur de diagnostic Shopify déterministe en français simple avec évaluation par problème."""
     deprecated_apps = audit.deprecated_script_tag_apps or deduplicate_deprecated_script_tags(
         audit.deprecated_script_tags,
         store_domain=audit.store_domain,
@@ -393,27 +503,48 @@ def build_deterministic_diagnostic(
     cause_parts: list[str] = []
     remediation_steps: list[str] = []
     migration_plan: list[str] = []
+    issues: list[DiagnosticIssue] = []
 
     if IncidentType.CHECKOUT_HIJACKING in all_types or audit.checkout_hijack_detected:
         hijack_hosts = _resolve_all_hijack_hosts(audit, effective_incidents)
-        host_str = ", ".join(hijack_hosts) if hijack_hosts else "an unauthorized external domain"
+        host_str = ", ".join(hijack_hosts) if hijack_hosts else "un domaine externe non autorisé"
+        issue_steps = [
+            f"Vérifier immédiatement les apps récemment installées et les fichiers du thème (`cart.liquid`, `theme.liquid`) pour supprimer toute référence à {host_str}.",
+            "Révoquer les accès suspects dans Shopify Admin > Paramètres > Utilisateurs et autorisations.",
+            "Restaurer la dernière version propre du thème puis relancer un audit ScriptSentinel pour confirmer que le paiement reste bien sur Shopify.",
+        ]
         summary_parts.append(
-            f"CRITICAL Checkout Hijacking detected on {audit.store_domain}: "
-            f"checkout redirected outside Shopify's official whitelist to {host_str}."
+            f"Alerte critique : le bouton de paiement de {audit.store_domain} redirige vers un site externe non autorisé ({host_str})."
         )
         impact_parts.append(
-            "Immediate risk of revenue theft, payment skimming (Magecart), PCI-DSS breach, "
-            "and loss of shopper trust."
+            "Risque immédiat de détournement de paiement, vol de cartes bancaires et perte de confiance client."
         )
         cause_parts.append(
-            f"Clicking the Checkout CTA triggered main-frame navigation to non-whitelisted host(s): {host_str}."
+            f"Le clic sur le bouton de paiement déclenche une redirection hors liste blanche Shopify vers : {host_str}."
         )
-        remediation_steps.extend(
-            [
-                f"Immediately audit recently installed Shopify apps and theme files (`cart.liquid`, `theme.liquid`) for references to {host_str}.",
-                "Revoke suspect custom app / collaborator API tokens in Shopify Admin > Settings > Users and permissions.",
-                "Roll back your live theme to the last verified clean duplicate and re-run ScriptSentinel to confirm checkout stays on Shopify domains.",
-            ]
+        remediation_steps.extend(issue_steps)
+        issues.append(
+            DiagnosticIssue(
+                id="checkout_hijacking",
+                title="Redirection suspecte hors du paiement Shopify",
+                severity=IncidentSeverity.CRITICAL,
+                risk_score=10,
+                urgency="Immédiate (aujourd'hui)",
+                impact_area="Sécurité & paiements",
+                effort="30 min à 1 h",
+                simple_summary=(
+                    f"Au clic sur le paiement, le visiteur est envoyé vers un domaine externe non autorisé ({host_str}) au lieu du checkout officiel Shopify."
+                ),
+                business_impact=(
+                    "Critique : vos clients peuvent être détournés vers une fausse page de paiement, avec un risque direct de perte de ventes et de fraude."
+                ),
+                technical_cause=(
+                    f"Navigation principale détectée vers un domaine hors liste blanche Shopify : {host_str}."
+                ),
+                affected_items=_sanitize_affected_apps(hijack_hosts),
+                remediation_steps=issue_steps,
+                technical_details=[f"Domaine externe détecté : {h}" for h in hijack_hosts],
+            )
         )
 
     if IncidentType.SCRIPT_HASH_MUTATION in all_types or (security_diff and security_diff.mutations):
@@ -421,142 +552,379 @@ def build_deterministic_diagnostic(
             1 for i in effective_incidents if i.incident_type == IncidentType.SCRIPT_HASH_MUTATION
         )
         mut_targets = (
-            [m.app_name or m.hostname for m in security_diff.mutations[:3]]
+            [m.app_name or m.hostname for m in security_diff.mutations[:5]]
             if security_diff
             else []
         )
-        target_label = ", ".join(mut_targets) if mut_targets else "third-party script(s)"
+        target_label = ", ".join(mut_targets[:3]) if mut_targets else "un ou plusieurs scripts externes"
+        issue_steps = [
+            f"Vérifier auprès de l'éditeur ({target_label}) s'il s'agit d'une mise à jour officielle.",
+            "Si la modification n'est pas confirmée, désactiver immédiatement l'application dans le thème Shopify.",
+        ]
         summary_parts.append(
-            f"{mut_count} third-party script SHA-256 integrity mutation(s) detected ({target_label})."
+            f"{mut_count} script(s) externe(s) ont changé de code sans prévenir ({target_label})."
         )
         impact_parts.append(
-            "Silent vendor code changes or supply-chain tampering can inject skimmers or break Add-to-Cart/Checkout without notice."
+            "Une modification silencieuse d'un script tiers peut casser le panier ou introduire un code malveillant."
         )
         cause_parts.append(
-            f"Observed SHA-256 digest diverged from the previous verified snapshot for {target_label}."
+            f"L'empreinte de sécurité SHA-256 a changé par rapport au dernier audit validé pour {target_label}."
         )
-        remediation_steps.append(
-            f"Verify with the vendor(s) ({target_label}) whether a planned script release occurred; if unconfirmed, disable the app embed immediately."
+        remediation_steps.append(issue_steps[0])
+        issues.append(
+            DiagnosticIssue(
+                id="script_hash_mutation",
+                title=f"{mut_count} script(s) tiers modifié(s) depuis le dernier contrôle",
+                severity=IncidentSeverity.HIGH,
+                risk_score=8,
+                urgency="Sous 24 à 48 h",
+                impact_area="Sécurité & intégrité du code",
+                effort="15 à 30 min",
+                simple_summary=(
+                    f"Le code chargé par {target_label} n'est plus identique à la version précédente enregistrée."
+                ),
+                business_impact=(
+                    "Élevé : il peut s'agir d'une simple mise à jour de l'éditeur, mais aussi d'une anomalie ou d'une compromission qui peut perturber les achats."
+                ),
+                technical_cause=(
+                    f"Divergence d'empreinte cryptographique SHA-256 détectée sur {mut_count} script(s) ({target_label})."
+                ),
+                affected_items=_sanitize_affected_apps(mut_targets),
+                remediation_steps=issue_steps,
+                technical_details=(
+                    [
+                        f"{m.app_name or m.hostname} : SHA-256 modifié ({m.size_delta_bytes:+d} octets)"
+                        for m in security_diff.mutations[:5]
+                    ]
+                    if security_diff
+                    else []
+                ),
+            )
         )
 
     if IncidentType.CHECKOUT_FLOW_FAILURE in all_types:
+        issue_steps = [
+            "Regarder la vidéo WebM capturée pour voir ce qui bloque le bouton (pop-up, bannière cookies, tiroir panier ou bouton inactif).",
+            "Tester un achat complet sur mobile puis corriger le script ou la pop-up qui gêne le passage en caisse.",
+        ]
         summary_parts.append(
-            "The synthetic shopper journey failed to complete Add-to-Cart or reach Checkout."
+            "Le parcours d'achat testé n'a pas réussi à atteindre la page de paiement."
         )
         impact_parts.append(
-            "Shoppers may be blocked from purchasing, directly reducing conversion rate."
+            "Certains visiteurs risquent d'être bloqués avant de payer, ce qui fait baisser directement vos ventes."
         )
         cause_parts.append(
-            "Either the Add-to-Cart / Checkout button was unresponsive, obscured by an overlay, or failed to navigate."
+            "Le bouton d'ajout au panier ou de paiement n'a pas répondu, était masqué par une fenêtre ou n'a pas redirigé."
         )
-        remediation_steps.append(
-            "Inspect the captured WebM replay to see which overlay, theme button selector, or cart drawer script blocked checkout progression."
+        remediation_steps.append(issue_steps[0])
+        issues.append(
+            DiagnosticIssue(
+                id="checkout_flow_failure",
+                title="Blocage détecté dans le parcours d'achat",
+                severity=IncidentSeverity.CRITICAL,
+                risk_score=9,
+                urgency="Immédiate (aujourd'hui)",
+                impact_area="Conversion & commandes",
+                effort="30 min à 1 h",
+                simple_summary=(
+                    "Notre robot acheteur n'a pas pu ajouter un produit au panier ou accéder à la page de paiement jusqu'au bout."
+                ),
+                business_impact=(
+                    "Critique : si vos clients rencontrent le même blocage, ils abandonnent leur panier sans pouvoir commander."
+                ),
+                technical_cause=(
+                    "Échec de l'étape d'ajout au panier ou de redirection vers le checkout Shopify (bouton masqué, erreur JS ou overlay)."
+                ),
+                affected_items=[],
+                remediation_steps=issue_steps,
+                technical_details=[],
+            )
         )
 
     if validated_broken:
-        broken_labels = [
-            f"{item['hostname'] or item['url']} ({item['failure_reason']}, {item['device']})"
-            for item in validated_broken[:3]
+        broken_hosts = _sanitize_affected_apps(
+            [str(item.get("app_name") or item.get("hostname") or "") for item in validated_broken]
+        )
+        broken_short = ", ".join(broken_hosts[:3]) if broken_hosts else "des domaines externes"
+        broken_details = [
+            f"{item['hostname'] or item['url']} ({_device_label_fr(str(item['device']))}) — {_humanize_failure_reason_fr(str(item['failure_reason']))}"
+            for item in validated_broken[:8]
         ]
+        issue_steps = [
+            "Ouvrir Shopify Admin > Boutique en ligne > Thèmes > Modifier le code, puis vérifier `layout/theme.liquid` et les snippets associés aux domaines listés.",
+            "Supprimer les balises `<script>` restantes d'applications désinstallées ou réparer l'intégration de l'application concernée (ex. chat ou outil marketing).",
+            "Relancer un audit pour vérifier que plus aucun script ne reste en erreur.",
+        ]
+        plural_script = "scripts externes ne se chargent plus" if len(validated_broken) > 1 else "script externe ne se charge plus"
         summary_parts.append(
-            f"{len(validated_broken)} broken third-party script(s) failed to load: {', '.join(broken_labels)}."
+            f"{len(validated_broken)} {plural_script} ({broken_short})."
         )
         impact_parts.append(
-            "Orphaned script tags add network latency, console errors, and broken widgets from uninstalled apps."
+            "Des scripts en erreur ralentissent le chargement de la boutique et peuvent empêcher certains widgets (chat, suivi) de s'afficher."
         )
         cause_parts.append(
-            "Uninstalled Shopify apps often leave dangling `<script>` tags in `theme.liquid` or legacy ScriptTag API registrations."
+            f"Des appels de scripts tiers échouent au chargement ({'; '.join(broken_details[:2])}), souvent à cause d'une app désinstallée ou mal configurée."
         )
         remediation_steps.append(
-            "Remove leftover `<script>` snippets from `layout/theme.liquid` and snippets for uninstalled apps returning 404/410."
+            "Nettoyer dans `layout/theme.liquid` les scripts d'applications désinstallées ou corriger les scripts tiers bloqués."
+        )
+        issues.append(
+            DiagnosticIssue(
+                id="broken_scripts",
+                title=(
+                    f"{len(validated_broken)} scripts externes en erreur"
+                    if len(validated_broken) > 1
+                    else "1 script externe en erreur"
+                ),
+                severity=IncidentSeverity.MEDIUM,
+                risk_score=6,
+                urgency="Sous 7 à 14 jours",
+                impact_area="Vitesse & stabilité",
+                effort="15 à 30 min",
+                simple_summary=(
+                    f"Votre boutique tente de charger {len(validated_broken)} fichier(s) externe(s) ({broken_short}) qui échouent ou sont bloqués par le navigateur."
+                ),
+                business_impact=(
+                    "Modéré : cela ne bloque pas directement le paiement, mais ralentit l'ouverture des pages sur mobile et peut casser un module (comme le chat client)."
+                ),
+                technical_cause=(
+                    "Une application désinstallée a probablement laissé un morceau de code `<script>` dans le thème, ou le serveur externe renvoie une réponse rejetée par le navigateur."
+                ),
+                affected_items=broken_hosts,
+                remediation_steps=issue_steps,
+                technical_details=broken_details,
+            )
         )
 
     if IncidentType.SILENT_JS_ERROR in all_types or audit.js_errors:
-        first_err = audit.js_errors[0].message[:140] if audit.js_errors else "Uncaught exception"
+        first_err = audit.js_errors[0].message[:140] if audit.js_errors else "Exception JavaScript non gérée"
         err_count = len(audit.js_errors) or 1
+        issue_steps = [
+            "Ouvrir la boutique dans Chrome/Edge (F12 > onglet Console) sur le format concerné pour reproduire l'erreur.",
+            "Identifier le fichier du thème ou de l'application responsable et corriger ou désactiver le script défectueux.",
+        ]
         summary_parts.append(
-            f"{err_count} uncaught JavaScript runtime error(s) observed during the buyer journey."
+            f"{err_count} erreur(s) JavaScript silencieuse(s) détectée(s) pendant la navigation."
         )
         impact_parts.append(
-            "Uncaught exceptions can silently break variant selectors, cart drawers, or tracking pixels."
+            "Ces erreurs invisibles peuvent bloquer le choix des variantes (taille, couleur), le tiroir panier ou le suivi publicitaire."
         )
-        cause_parts.append(f"Primary runtime exception: '{first_err}'.")
+        cause_parts.append(f"Erreur principale détectée : « {first_err} ».")
         remediation_steps.append(
-            "Reproduce the error on the affected viewport (mobile/desktop) using DevTools and isolate the faulting theme or app script."
+            "Corriger les erreurs JavaScript visibles dans la console navigateur sur les pages produit et panier."
+        )
+        issues.append(
+            DiagnosticIssue(
+                id="js_errors",
+                title=f"{err_count} erreur(s) JavaScript pendant la navigation",
+                severity=IncidentSeverity.MEDIUM,
+                risk_score=5,
+                urgency="Sous 14 jours",
+                impact_area="Expérience d'achat & suivi",
+                effort="30 min",
+                simple_summary=(
+                    f"{err_count} erreur(s) technique(s) se sont produites en arrière-plan pendant le test de votre boutique."
+                ),
+                business_impact=(
+                    "Modéré : l'utilisateur ne voit pas toujours l'erreur, mais un bouton, une option produit ou un pixel marketing peut ne plus fonctionner correctement."
+                ),
+                technical_cause=f"Exception JavaScript non interceptée : « {first_err} ».",
+                affected_items=[],
+                remediation_steps=issue_steps,
+                technical_details=[
+                    f"[{_device_label_fr(err.viewport.value)} • {err.step.value}] {err.message[:160]}"
+                    for err in audit.js_errors[:5]
+                ],
+            )
         )
 
     if IncidentType.DUPLICATE_JQUERY in all_types or audit.duplicate_jquery_detected:
-        summary_parts.append("Multiple jQuery library instances were loaded concurrently.")
+        issue_steps = [
+            "Vérifier `layout/theme.liquid` et les snippets pour ne garder qu'un seul chargement de jQuery.",
+            "Mettre à jour ou remplacer les anciennes extensions qui réinjectent leur propre copie de jQuery.",
+        ]
+        summary_parts.append("La bibliothèque jQuery est chargée plusieurs fois en parallèle.")
         impact_parts.append(
-            "Duplicate jQuery bundles inflate mobile bundle weight and cause `$` namespace collisions."
+            "Charger plusieurs versions de jQuery alourdit le site sur mobile et peut créer des conflits entre scripts."
         )
         cause_parts.append(
-            "Both the theme and one or more third-party apps independently inject jQuery."
+            "Le thème et au moins une application tierce chargent chacun leur propre version de jQuery."
         )
         remediation_steps.append(
-            "Consolidate to a single jQuery include in `theme.liquid` (or migrate legacy theme scripts to vanilla JS)."
+            "Ne conserver qu'une seule version de jQuery dans le thème pour alléger le chargement mobile."
+        )
+        issues.append(
+            DiagnosticIssue(
+                id="duplicate_jquery",
+                title="Bibliothèque jQuery chargée en double",
+                severity=IncidentSeverity.LOW,
+                risk_score=4,
+                urgency="À planifier",
+                impact_area="Vitesse mobile",
+                effort="30 min",
+                simple_summary=(
+                    "Votre boutique charge plusieurs copies de la même bibliothèque technique (jQuery) sur la même page."
+                ),
+                business_impact=(
+                    "Faible à modéré : alourdit inutilement les pages sur mobile et peut parfois provoquer des bugs d'affichage."
+                ),
+                technical_cause=(
+                    "Conflit de chargement entre jQuery inclus par le thème Shopify et celui injecté par une application."
+                ),
+                affected_items=[],
+                remediation_steps=issue_steps,
+                technical_details=[],
+            )
         )
 
     if IncidentType.VISUAL_REGRESSION in all_types or (
         visual_diffs and any(v.is_anomaly for v in visual_diffs.values())
     ):
         anomalies = [
-            f"{vp} (SSIM={vd.ssim_score:.3f} < {vd.threshold:.2f})"
+            f"{_device_label_fr(vp)} (similarité {vd.ssim_score * 100:.1f}% < seuil {vd.threshold * 100:.0f}%)"
             for vp, vd in (visual_diffs or {}).items()
             if vd.is_anomaly
         ]
+        issue_steps = [
+            "Comparer la capture finale et la zone surlignée en rouge dans la section Preuve Vidéo & Visuelle.",
+            "Vérifier les dernières modifications CSS, bannières ou pop-ups qui décalent ou masquent la page.",
+        ]
         summary_parts.append(
-            f"Visual layout regression detected via SSIM: {', '.join(anomalies) or 'below baseline threshold'}."
+            f"Changement visuel important détecté ({', '.join(anomalies) or 'sous le seuil de référence'})."
         )
         impact_parts.append(
-            "Broken CSS, unstyled layouts, or blocking popups degrade shopper UX and mobile conversion."
+            "Un décalage d'affichage, un CSS cassé ou une pop-up envahissante dégrade l'expérience client et la conversion."
         )
         cause_parts.append(
-            "Structural similarity dropped significantly relative to the store's verified baseline screenshot."
+            "L'apparence de la page diffère nettement de la capture de référence validée."
         )
         remediation_steps.append(
-            "Review the red-highlighted SSIM diff overlay against the store baseline and verify recent theme CSS or app embed changes."
+            "Vérifier le comparatif visuel SSIM pour confirmer si le changement d'affichage est volontaire ou dû à un bug."
+        )
+        issues.append(
+            DiagnosticIssue(
+                id="visual_regression",
+                title="Changement visuel important détecté sur la page",
+                severity=IncidentSeverity.HIGH,
+                risk_score=7,
+                urgency="Sous 48 h",
+                impact_area="Affichage & conversion",
+                effort="15 à 30 min",
+                simple_summary=(
+                    "L'affichage de votre boutique a sensiblement changé par rapport à la référence enregistrée."
+                ),
+                business_impact=(
+                    "Élevé si non voulu : une mise en page cassée ou une pop-up bloquante fait fuir les visiteurs sur mobile."
+                ),
+                technical_cause=(
+                    f"Baisse de similarité visuelle (SSIM) constatée : {', '.join(anomalies) or 'écart significatif'}."
+                ),
+                affected_items=[],
+                remediation_steps=issue_steps,
+                technical_details=anomalies,
+            )
         )
 
     if deprecated_apps:
         count_apps = len(deprecated_apps)
         total_files = sum(app.scripts_count for app in deprecated_apps)
+        app_names = _sanitize_affected_apps([app.app_name or app.root_domain for app in deprecated_apps])
+        plural_apps = "applications utilisent" if count_apps > 1 else "application utilise"
         summary_parts.append(
-            f"{count_apps} third-party application(s) ({total_files} JS file(s)) use legacy Shopify Script Tags (`?shop=...myshopify.com`) — deprecated on March 1, 2027."
+            f"{count_apps} {plural_apps} encore l'ancien format Shopify Script Tags ({total_files} fichiers JS), qui sera arrêté le 1er mars 2027."
         )
         impact_parts.append(
-            "Legacy Script Tags will stop functioning after Shopify's March 1, 2027 cutoff and carry elevated maintenance/security debt."
+            "Ces applications cesseront de fonctionner automatiquement après le 1er mars 2027 si elles ne sont pas migrées vers le nouveau format Shopify."
+        )
+        cause_parts.append(
+            f"{count_apps} application(s) tiers s'injectent encore via `?shop=...myshopify.com` (ancien mécanisme ScriptTag API de Shopify)."
         )
         seen_hints: set[str] = set()
         for app in deprecated_apps:
             app_label = app.app_name or app.root_domain
             hint = app.migration_hint or (
-                "Enable this app's Theme App Extension in Online Store > Themes > Customize > App embeds, then remove the legacy ScriptTag."
+                "Activer l'App Embed dans Boutique en ligne > Thèmes > Personnaliser > Intégrations d'applications, puis retirer l'ancien ScriptTag."
             )
-            step = f"{app_label}: {hint}"
+            step = f"{app_label} : {hint}"
             if step not in seen_hints:
                 seen_hints.add(step)
                 migration_plan.append(step)
+        issue_steps = [
+            "Ouvrir Shopify Admin > Boutique en ligne > Thèmes > Personnaliser > onglet Intégrations d'applications (App embeds).",
+            "Pour chaque application listée dans le tableau ci-dessous, activer sa version moderne (Theme App Extension ou Web Pixel) puis désactiver l'ancien script.",
+            "Désinstaller ou nettoyer les applications que vous n'utilisez plus afin d'alléger la boutique.",
+        ]
         remediation_steps.append(
-            "Begin migrating each detected `?shop=` Script Tag application to Shopify Theme App Extensions or Web Pixels ahead of March 1, 2027."
+            f"Planifier la migration des {count_apps} application(s) vers les Theme App Extensions ou Web Pixels avant le 1er mars 2027."
+        )
+        issues.append(
+            DiagnosticIssue(
+                id="script_tags_2027",
+                title=(
+                    f"{count_apps} applications à migrer avant le 1er mars 2027"
+                    if count_apps > 1
+                    else "1 application à migrer avant le 1er mars 2027"
+                ),
+                severity=IncidentSeverity.HIGH,
+                risk_score=6,
+                urgency="À planifier (avant mars 2027)",
+                impact_area="Conformité Shopify 2027",
+                effort="30 min à 2 h",
+                simple_summary=(
+                    f"{count_apps} application(s) de votre boutique ({total_files} fichiers JS) utilisent une ancienne méthode Shopify qui sera désactivée le 1er mars 2027."
+                ),
+                business_impact=(
+                    "Pas de coupure immédiate aujourd'hui, mais un vrai risque à moyen terme : après le 1er mars 2027, ces outils (avis, chat, pub, tracking) s'arrêteront net si vous ne les migrez pas."
+                ),
+                technical_cause=(
+                    "Ces scripts sont injectés via l'ancienne API Shopify ScriptTag (`?shop=...myshopify.com`) au lieu des Theme App Extensions ou Web Pixels modernes."
+                ),
+                affected_items=app_names,
+                remediation_steps=issue_steps,
+                technical_details=[
+                    f"{app.app_name or app.root_domain} — {app.scripts_count} fichier(s) JS ({', '.join(app.hostnames[:2]) or app.root_domain})"
+                    for app in deprecated_apps[:10]
+                ],
+            )
         )
 
     if not summary_parts:
         summary_parts.append(
-            f"{len(effective_incidents)} storefront anomaly/anomalies detected on {audit.store_domain}."
+            f"{len(effective_incidents)} anomalie(s) détectée(s) sur {audit.store_domain}."
         )
     if not impact_parts:
         impact_parts.append(
-            "Detected storefront anomalies can negatively affect conversion rate, performance, or checkout integrity."
+            "Les anomalies détectées peuvent réduire la vitesse de la boutique ou gêner le parcours d'achat."
         )
     if not cause_parts:
         cause_parts.append(
-            "Deterministic scanner checks flagged anomalous runtime or network behavior during the synthetic checkout journey."
+            "Le contrôle automatique a relevé un comportement anormal pendant la simulation d'achat."
         )
     if not remediation_steps:
         remediation_steps.append(
-            "Review the attached incident evidence and WebM recording, resolve the underlying theme/app issue, and trigger a verification audit."
+            "Consulter la vidéo WebM et les détails ci-dessous, corriger l'élément en cause puis relancer un audit de vérification."
         )
+    if not issues:
+        issues.append(
+            DiagnosticIssue(
+                id="general_anomaly",
+                title=f"{len(effective_incidents) or 1} anomalie(s) détectée(s) sur la boutique",
+                severity=highest_severity,
+                risk_score=5,
+                urgency="Sous 7 jours",
+                impact_area="Stabilité boutique",
+                effort="15 à 30 min",
+                simple_summary=summary_parts[0],
+                business_impact=impact_parts[0],
+                technical_cause=cause_parts[0],
+                affected_items=affected_apps_set[:10],
+                remediation_steps=remediation_steps[:5],
+                technical_details=[],
+            )
+        )
+
+    issues.sort(key=lambda item: (item.risk_score, SEVERITY_RANK[item.severity]), reverse=True)
+    overall = _compute_overall_assessment(issues, highest_severity)
 
     return AIDiagnosticReport(
         executive_summary=" ".join(summary_parts)[:1200],
@@ -566,6 +934,8 @@ def build_deterministic_diagnostic(
         affected_apps=affected_apps_set[:15],
         remediation_steps=remediation_steps[:10],
         script_tag_2027_action_plan=migration_plan[:15],
+        overall_assessment=overall,
+        issues=issues,
         confidence=0.85,
         provider="deterministic_fallback",
         used_fallback=True,
@@ -689,6 +1059,25 @@ class AIDiagnosticsService:
             sanitized_payload["affected_apps"] = _sanitize_affected_apps(
                 validated.affected_apps
             )[:15]
+            if not sanitized_payload.get("issues") or not sanitized_payload.get(
+                "overall_assessment"
+            ):
+                deterministic_base = build_deterministic_diagnostic(
+                    audit,
+                    combined_incidents,
+                    security_diff=security_diff,
+                    visual_diffs=visual_diffs,
+                )
+                if not sanitized_payload.get("issues"):
+                    sanitized_payload["issues"] = [
+                        item.model_dump() for item in deterministic_base.issues
+                    ]
+                if not sanitized_payload.get("overall_assessment"):
+                    sanitized_payload["overall_assessment"] = (
+                        deterministic_base.overall_assessment.model_dump()
+                        if deterministic_base.overall_assessment is not None
+                        else None
+                    )
             return AIDiagnosticReport(
                 **sanitized_payload,
                 provider=f"litellm:{self._settings.ai_model}",

@@ -164,7 +164,9 @@ async def add_to_cart_self_healing(
     )
     effective_variant_id = variant_id or resolved_variant_id
 
-    if cached_recipe and cached_recipe.atc_strategy:
+    if cached_recipe and (
+        cached_recipe.atc_strategy == "cart_add_js_api" or bool(cached_recipe.atc_selector)
+    ):
         cached_outcome, observed_cart_proof = await _replay_cached_atc(
             page, cached_recipe=cached_recipe, effective_variant_id=effective_variant_id, attempts_log=attempts_log
         )
@@ -317,7 +319,15 @@ async def add_to_cart_self_healing(
             attempts_log=attempts_log,
         )
 
-    overlay_prefix = f"CTA blocked by overlay [{blocking_overlay_diagnosis}]. " if blocking_overlay_diagnosis else ""
+    if blocking_overlay_diagnosis and blocking_overlay_diagnosis.startswith("geolocation_selector_blocks_cta"):
+        overlay_prefix = (
+            f"Geolocation/region selector remained blocking after dismissal attempts "
+            f"[{blocking_overlay_diagnosis}]. "
+        )
+    elif blocking_overlay_diagnosis:
+        overlay_prefix = f"CTA blocked by overlay [{blocking_overlay_diagnosis}]. "
+    else:
+        overlay_prefix = ""
     return AddToCartOutcome(
         success=False,
         item_count=0,

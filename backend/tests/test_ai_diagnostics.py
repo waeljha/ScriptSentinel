@@ -203,3 +203,80 @@ async def test_unconfirmed_passive_warning_uses_deterministic_engine_with_zero_l
     assert report.invoked_ai is False
     assert report.used_fallback is True
     assert report.provider == "deterministic_fallback"
+
+
+async def test_deterministic_diagnostic_french_evaluation_and_per_issue_details() -> None:
+    broken_script = CapturedScript(
+        url="https://config.gorgias.chat/bundle-loader/test.js",
+        hostname="config.gorgias.chat",
+        status_code=None,
+        failure_reason="net::ERR_BLOCKED_BY_ORB",
+        is_third_party=True,
+        is_broken=True,
+        app_name="Gorgias Helpdesk & Chat",
+        viewport=ViewportProfile.MOBILE,
+    )
+    deprecated_script = CapturedScript(
+        url="https://static.klaviyo.com/onsite/js/klaviyo.js?shop=boutique.myshopify.com",
+        hostname="static.klaviyo.com",
+        status_code=200,
+        sha256="b" * 64,
+        is_third_party=True,
+        is_script_tag_2027=True,
+        shop_param="boutique.myshopify.com",
+        app_name="Klaviyo",
+        viewport=ViewportProfile.MOBILE,
+    )
+    audit = StoreAuditResult(
+        store_url="https://boutique.fr/",
+        store_domain="boutique.fr",
+        status=ScanStatus.INCIDENT_DETECTED,
+        broken_scripts=[broken_script],
+        deprecated_script_tags=[deprecated_script],
+        scripts=[broken_script, deprecated_script],
+        incidents=[
+            DetectedIncident(
+                incident_type=IncidentType.BROKEN_THIRD_PARTY_SCRIPT,
+                severity=IncidentSeverity.MEDIUM,
+                title="1 script tiers en erreur détecté",
+                description="Gorgias bloqué",
+                viewport=ViewportProfile.MOBILE,
+                evidence={
+                    "scripts": [
+                        {
+                            "url": broken_script.url,
+                            "hostname": broken_script.hostname,
+                            "failure_reason": "net::ERR_BLOCKED_BY_ORB",
+                            "device": "mobile",
+                            "app_name": "Gorgias Helpdesk & Chat",
+                        }
+                    ]
+                },
+            ),
+            DetectedIncident(
+                incident_type=IncidentType.SCRIPT_TAG_2027_DEPRECATED,
+                severity=IncidentSeverity.HIGH,
+                title="1 application avec ancien Shopify Script Tag",
+                description="Klaviyo utilise ?shop=",
+                viewport=ViewportProfile.MOBILE,
+                evidence={"app_name": "Klaviyo"},
+            ),
+        ],
+    )
+    service = AIDiagnosticsService(
+        settings=Settings(openai_api_key=None, anthropic_api_key=None, gemini_api_key=None)
+    )
+    report = await service.diagnose(audit)
+    assert report is not None
+    assert report.overall_assessment is not None
+    assert report.overall_assessment.issue_count == 2
+    assert 1 <= report.overall_assessment.risk_score <= 10
+    assert "mars 2027" in report.executive_summary.lower()
+
+    ids = {issue.id for issue in report.issues}
+    assert ids == {"broken_scripts", "script_tags_2027"}
+
+    broken_issue = next(i for i in report.issues if i.id == "broken_scripts")
+    assert "bloqué par la sécurité du navigateur" in " ".join(broken_issue.technical_details)
+    assert len(broken_issue.remediation_steps) >= 2
+    assert broken_issue.risk_score >= 5

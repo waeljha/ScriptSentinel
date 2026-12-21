@@ -24,6 +24,14 @@ from app.services.billing import (
     BillingValidationError,
     PlanCatalogItem,
 )
+from app.services.billing_quotas import (
+    count_tenant_monthly_runs,
+    enforce_grace_period_if_expired,
+    is_grace_period_expired,
+    is_in_grace_period,
+    monthly_run_limit_for_plan,
+    video_retention_days_for_plan,
+)
 
 router = APIRouter(prefix="/api/v1/billing", tags=["billing"])
 
@@ -41,7 +49,11 @@ async def get_subscription_status(
     tenant: Annotated[Tenant, Depends(get_current_tenant)],
     session: Annotated[AsyncSession, Depends(db_session_dep)],
 ) -> BillingSubscriptionStatusResponse:
-    """Return the authenticated tenant's subscription tier, quotas, and store usage."""
+    """Return the authenticated tenant's subscription tier, quotas, grace state, and usage."""
+    if await enforce_grace_period_if_expired(session, tenant):
+        await session.commit()
+        await session.refresh(tenant)
+
     total_stores = int(
         (
             await session.execute(
@@ -60,6 +72,7 @@ async def get_subscription_status(
         ).scalar_one()
         or 0
     )
+    monthly_runs_used = await count_tenant_monthly_runs(session, tenant.id)
     return BillingSubscriptionStatusResponse(
         tenant_id=tenant.id,
         plan=tenant.plan,
@@ -68,6 +81,13 @@ async def get_subscription_status(
         active_stores=active_stores,
         total_stores=total_stores,
         check_interval_minutes=tenant.check_interval_minutes,
+        monthly_runs_used=monthly_runs_used,
+        monthly_runs_limit=monthly_run_limit_for_plan(tenant.plan),
+        video_retention_days=video_retention_days_for_plan(tenant.plan),
+        payment_failed_at=tenant.payment_failed_at,
+        grace_period_ends_at=tenant.grace_period_ends_at,
+        in_grace_period=is_in_grace_period(tenant),
+        grace_period_expired=is_grace_period_expired(tenant),
         stripe_customer_id=tenant.stripe_customer_id,
         stripe_subscription_id=tenant.stripe_subscription_id,
     )
@@ -167,4 +187,5 @@ async def stripe_webhook(
         event_id=result.event_id,
         event_type=result.event_type,
         handled=result.handled,
+        duplicate=result.duplicate,
     )

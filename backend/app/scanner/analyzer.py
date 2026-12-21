@@ -347,9 +347,13 @@ def build_broken_script_incident(
     return DetectedIncident(
         incident_type=IncidentType.BROKEN_THIRD_PARTY_SCRIPT,
         severity=IncidentSeverity.MEDIUM,
-        title=f"{len(valid)} Broken Third-Party Script(s) Detected",
+        title=(
+            f"{len(valid)} scripts tiers en erreur détectés"
+            if len(valid) > 1
+            else "1 script tiers en erreur détecté"
+        ),
         description=(
-            f"{len(valid)} third-party script(s) failed to load: "
+            f"{len(valid)} script(s) tiers n'ont pas pu se charger : "
             f"{'; '.join(summary_labels)}."
         ),
         viewport=viewport,
@@ -372,13 +376,14 @@ def build_deprecated_script_tags_incident(
         incident_type=IncidentType.SCRIPT_TAG_2027_DEPRECATED,
         severity=IncidentSeverity.HIGH,
         title=(
-            f"{len(apps)} Application(s) Using Legacy Shopify Script Tags "
-            f"(March 1, 2027 Cutoff)"
+            f"{len(apps)} applications avec anciens Shopify Script Tags (échéance 1er mars 2027)"
+            if len(apps) > 1
+            else "1 application avec ancien Shopify Script Tag (échéance 1er mars 2027)"
         ),
         description=(
-            f"Detected {len(apps)} distinct third-party application(s) ({total_files} JS file(s): "
-            f"{', '.join(app_labels)}) injected via `?shop=...myshopify.com` that must migrate "
-            f"to Theme App Extensions or Web Pixels before March 1, 2027."
+            f"{len(apps)} application(s) tierce(s) ({total_files} fichiers JS : "
+            f"{', '.join(app_labels)}) utilisent encore `?shop=...myshopify.com` et devront migrer "
+            f"vers Theme App Extensions ou Web Pixels avant le 1er mars 2027."
         ),
         viewport=viewport,
         evidence={

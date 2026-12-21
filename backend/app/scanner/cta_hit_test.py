@@ -16,6 +16,12 @@ from typing import Any
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Locator, Page
 
+from app.scanner.modal_dismiss import (
+    dismiss_modals,
+    is_geolocation_blocker,
+    isolate_persistent_geolocation_overlay,
+)
+
 
 @dataclass(slots=True)
 class HitTestDiagnosis:
@@ -195,10 +201,21 @@ async def click_cta_without_force(
 
     diag = await diagnose_cta_hit_test(locator)
     if diag.genuine_blocking_overlay:
-        return (
-            False,
-            f"genuine_overlay_blocks_cta(blocker={diag.blocker_summary}, rect={diag.details.get('cta_rect')})",
-        )
+        await dismiss_modals(page, send_escape=True)
+        diag = await diagnose_cta_hit_test(locator)
+        if diag.genuine_blocking_overlay and is_geolocation_blocker(diag.blocker_summary):
+            await isolate_persistent_geolocation_overlay(page, cta_locator=locator)
+            diag = await diagnose_cta_hit_test(locator)
+        if diag.genuine_blocking_overlay:
+            kind = (
+                "geolocation_selector_blocks_cta"
+                if is_geolocation_blocker(diag.blocker_summary)
+                else "genuine_overlay_blocks_cta"
+            )
+            return (
+                False,
+                f"{kind}(blocker={diag.blocker_summary}, rect={diag.details.get('ctaRect')})",
+            )
 
     if diag.scroll_viewport_desync:
         await realign_document_scroll_for_cta(page)
@@ -207,10 +224,21 @@ async def click_cta_without_force(
         except PlaywrightError:
             pass
         diag = await diagnose_cta_hit_test(locator)
+        if diag.genuine_blocking_overlay and is_geolocation_blocker(diag.blocker_summary):
+            await dismiss_modals(page, send_escape=True)
+            diag = await diagnose_cta_hit_test(locator)
+            if diag.genuine_blocking_overlay and is_geolocation_blocker(diag.blocker_summary):
+                await isolate_persistent_geolocation_overlay(page, cta_locator=locator)
+                diag = await diagnose_cta_hit_test(locator)
         if diag.genuine_blocking_overlay:
+            kind = (
+                "geolocation_selector_blocks_cta"
+                if is_geolocation_blocker(diag.blocker_summary)
+                else "genuine_overlay_blocks_cta"
+            )
             return (
                 False,
-                f"genuine_overlay_blocks_cta(blocker={diag.blocker_summary}, rect={diag.details.get('cta_rect')})",
+                f"{kind}(blocker={diag.blocker_summary}, rect={diag.details.get('ctaRect')})",
             )
         if (
             diag.scroll_viewport_desync
@@ -234,5 +262,5 @@ async def click_cta_without_force(
             return True, None
         return (
             False,
-            f"pointer_intercepted(blocker={retry_diag.blocker_summary}, rect={retry_diag.details.get('cta_rect')}, err={exc})",
+            f"pointer_intercepted(blocker={retry_diag.blocker_summary}, rect={retry_diag.details.get('ctaRect')}, err={exc})",
         )

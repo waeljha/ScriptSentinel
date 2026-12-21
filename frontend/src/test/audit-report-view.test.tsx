@@ -425,4 +425,112 @@ describe("AuditReportView (/audit/[token])", () => {
     });
     expect(pillList.textContent).toContain("Weglot Translate, Trustpilot");
   });
+
+  it("renders simple French diagnosis with per-issue evaluation and expandable Détails toggle", () => {
+    const structuredReport: PublicAuditReport = {
+      ...HIJACKED_REPORT,
+      checkout_hijack_detected: false,
+      ai_diagnosis: {
+        ...HIJACKED_REPORT.ai_diagnosis!,
+        severity_assessment: "high",
+        executive_summary:
+          "2 scripts externes ne se chargent plus et 1 application utilise l'ancien format Shopify 2027.",
+        overall_assessment: {
+          verdict: "À corriger rapidement",
+          risk_score: 6,
+          urgency: "Sous 7 jours",
+          sales_impact: "Modéré — ralentissements ou mise en conformité 2027",
+          issue_count: 2,
+        },
+        issues: [
+          {
+            id: "broken_scripts",
+            title: "2 scripts externes en erreur",
+            severity: "medium",
+            risk_score: 6,
+            urgency: "Sous 7 à 14 jours",
+            impact_area: "Vitesse & stabilité",
+            effort: "15 à 30 min",
+            simple_summary:
+              "Votre boutique tente de charger 2 fichiers externes qui échouent.",
+            business_impact:
+              "Modéré : ralentit l'ouverture des pages sur mobile.",
+            technical_cause:
+              "Une application désinstallée a laissé un script orphelin.",
+            affected_items: ["Gorgias Helpdesk & Chat"],
+            remediation_steps: [
+              "Supprimer la balise script orpheline dans theme.liquid.",
+            ],
+            technical_details: [
+              "config.gorgias.chat (mobile) — bloqué par la sécurité du navigateur (ERR_BLOCKED_BY_ORB)",
+            ],
+          },
+          {
+            id: "script_tags_2027",
+            title: "1 application à migrer avant le 1er mars 2027",
+            severity: "high",
+            risk_score: 6,
+            urgency: "À planifier (avant mars 2027)",
+            impact_area: "Conformité Shopify 2027",
+            effort: "30 min à 2 h",
+            simple_summary:
+              "1 application utilise encore l'ancienne méthode Shopify ScriptTag.",
+            business_impact:
+              "Cessera de fonctionner après le 1er mars 2027 sans migration.",
+            technical_cause: "Injection legacy via ?shop=.",
+            affected_items: ["Judge.me"],
+            remediation_steps: [
+              "Activer l'App Embed dans Thèmes > Personnaliser.",
+            ],
+            technical_details: ["Judge.me — 1 fichier JS (cdn.judge.me)"],
+          },
+        ],
+      },
+    };
+
+    render(
+      <AuditReportView token="tok_fr_diag" initialReport={structuredReport} />
+    );
+
+    // Global evaluation & simple view visible immediately
+    expect(screen.getByText("À corriger rapidement")).toBeInTheDocument();
+    expect(screen.getByText("6/10")).toBeInTheDocument();
+    expect(screen.getByText("2 scripts externes en erreur")).toBeInTheDocument();
+
+    // Detailed technical cause is hidden before clicking "Détails"
+    expect(
+      screen.queryByText(
+        "Une application désinstallée a laissé un script orphelin."
+      )
+    ).not.toBeInTheDocument();
+
+    // Clicking "Détails" on the first problem reveals its detailed evaluation & steps
+    const detailButtons = screen.getAllByRole("button", { name: "Détails" });
+    expect(detailButtons).toHaveLength(2);
+    fireEvent.click(detailButtons[0]);
+
+    expect(
+      screen.getByText(
+        "Une application désinstallée a laissé un script orphelin."
+      )
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Supprimer la balise script orpheline dans theme.liquid."
+      )
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/bloqué par la sécurité du navigateur/)
+    ).toBeInTheDocument();
+
+    // Clicking "Masquer les détails" collapses it again
+    fireEvent.click(
+      screen.getByRole("button", { name: "Masquer les détails" })
+    );
+    expect(
+      screen.queryByText(
+        "Une application désinstallée a laissé un script orphelin."
+      )
+    ).not.toBeInTheDocument();
+  });
 });

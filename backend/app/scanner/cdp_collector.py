@@ -141,6 +141,7 @@ class ViewportTelemetryCollector:
         is_main_frame_navigation: Callable[[Request], bool],
         record_checkout_hop: Callable[[str, int | None], bool],
         blocked_hijack_urls: set[str],
+        proxy_enforces_peer_ip: bool = False,
     ) -> None:
         self._store_domain = store_domain
         self._viewport = viewport
@@ -150,9 +151,11 @@ class ViewportTelemetryCollector:
         self._is_main_frame_navigation = is_main_frame_navigation
         self._record_checkout_hop = record_checkout_hop
         self._blocked_hijack_urls = blocked_hijack_urls
+        self._proxy_enforces_peer_ip = proxy_enforces_peer_ip
 
         self.captured_scripts: dict[str, CapturedScript] = {}
         self.js_errors: list[JSErrorRecord] = []
+        self.ssrf_violations: list[tuple[str, str]] = []
         self.cdp_tracker: CDPExceptionTracker | None = None
         self._pending_tasks: list[asyncio.Task[Any]] = []
 
@@ -202,11 +205,19 @@ class ViewportTelemetryCollector:
 
     async def _inspect_response(self, response: Response) -> None:
         try:
-            if not await verify_playwright_response_peer_ip(
-                response,
-                on_blocked=lambda u, r: logger.warning("peer_ip_rebinding", url=u, reason=r),
-            ):
-                return
+            # When traffic is pinned through SSRFEgressProxy on 127.0.0.1, Chromium reports the
+            # loopback proxy socket as `response.server_addr()`; real upstream peer IP checking
+            # and DNS pinning already happen inside SSRFEgressProxy before opening the tunnel.
+            if not self._proxy_enforces_peer_ip:
+                def _record_peer_block(u: str, r: str) -> None:
+                    self.ssrf_violations.append((u, r))
+                    logger.warning("peer_ip_rebinding", url=u, reason=r)
+
+                if not await verify_playwright_response_peer_ip(
+                    response,
+                    on_blocked=_record_peer_block,
+                ):
+                    return
             req, url = response.request, response.url
             if not url.startswith("http"):
                 return

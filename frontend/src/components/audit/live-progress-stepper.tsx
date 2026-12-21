@@ -3,6 +3,7 @@
 import React, { useEffect } from "react";
 import { AiReadinessCard } from "@/components/audit/ai-readiness-card";
 import { getPublicAuditReport } from "@/lib/api";
+import { useApiKey } from "@/lib/auth-store";
 import type { AuditProgressStep, PublicAuditReport } from "@/lib/types";
 
 const PHASES = [
@@ -37,6 +38,8 @@ export function LiveProgressStepper({
   onReport: (report: PublicAuditReport) => void;
   onError: (message: string | null) => void;
 }): React.ReactElement {
+  const apiKey = useApiKey();
+
   useEffect(() => {
     if (!shouldPoll) return;
 
@@ -47,7 +50,9 @@ export function LiveProgressStepper({
 
     async function poll(): Promise<void> {
       try {
-        const nextReport = await getPublicAuditReport(token);
+        const nextReport = apiKey
+          ? await getPublicAuditReport(token, apiKey)
+          : await getPublicAuditReport(token);
         if (cancelled) return;
 
         const signature = [
@@ -84,7 +89,7 @@ export function LiveProgressStepper({
       cancelled = true;
       if (timer !== null) clearTimeout(timer);
     };
-  }, [onError, onReport, shouldPoll, token]);
+  }, [apiKey, onError, onReport, shouldPoll, token]);
 
   const progressStep = report?.progress_step ?? "queued";
   const currentPhase =
@@ -101,95 +106,104 @@ export function LiveProgressStepper({
     report?.ai_readiness ?? report?.partial_results?.ai_readiness ?? null;
 
   return (
-    <div className="min-h-screen bg-[#09090B] px-4 py-16">
-      <div className="mx-auto max-w-3xl space-y-5">
-        <section
-          aria-label="Progression de l’audit"
-          className="rounded-2xl border border-zinc-800 bg-[#111113] p-6 text-zinc-100 shadow-none sm:p-8"
+    <div className="mx-auto max-w-4xl space-y-5 py-6">
+      <section
+        aria-label="Progression de l’audit"
+        className="ss-panel p-6 sm:p-8"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="flex items-center gap-2 font-mono text-[10px] font-bold uppercase tracking-[0.18em] text-[#83f0bd]">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-[#83f0bd] shadow-[0_0_10px_#83f0bd]" />
+              Surveillance synthétique · live
+            </p>
+            <h1 className="mt-2 font-display text-2xl font-bold tracking-tight text-[#f3f4fa]">
+              Audit de boutique en cours
+            </h1>
+            <p className="mt-1 text-sm text-[#8790a7]">
+              {report?.store_domain ?? "Préparation de la boutique"}
+            </p>
+          </div>
+          <span className="ss-glass rounded-[12px] px-3 py-1.5 font-mono text-sm font-bold tabular-nums text-[#83f0bd]">
+            {progressPercent}%
+          </span>
+        </div>
+
+        <div
+          aria-label={`Progression ${progressPercent}%`}
+          aria-valuemax={100}
+          aria-valuemin={0}
+          aria-valuenow={progressPercent}
+          className="mt-6 h-2 overflow-hidden rounded-full bg-white/[0.06]"
+          role="progressbar"
         >
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-zinc-500">
-                Surveillance synthétique · live
-              </p>
-              <h1 className="mt-2 text-xl font-semibold tracking-tight">
-                Audit de boutique en cours
-              </h1>
-              <p className="mt-1 text-sm text-zinc-400">
-                {report?.store_domain ?? "Préparation de la boutique"}
-              </p>
-            </div>
-            <span className="rounded border border-zinc-700 bg-[#0d0d0f] px-2.5 py-1 font-mono text-xs tabular-nums text-zinc-300">
-              {progressPercent}%
-            </span>
-          </div>
-
           <div
-            aria-label={`Progression ${progressPercent}%`}
-            aria-valuemax={100}
-            aria-valuemin={0}
-            aria-valuenow={progressPercent}
-            className="mt-6 h-1.5 overflow-hidden rounded-full bg-zinc-800"
-            role="progressbar"
-          >
-            <div
-              className="h-full rounded-full bg-emerald-400 transition-[width] duration-500 ease-out"
-              style={{ width: `${progressPercent}%` }}
-            />
-          </div>
+            className="h-full rounded-full bg-gradient-to-r from-[#5de7ad] via-[#83f0bd] to-[#70d8ec] transition-[width] duration-500 ease-out"
+            style={{ width: `${progressPercent}%` }}
+          />
+        </div>
 
-          <p className="mt-3 font-mono text-xs text-zinc-400">
-            {STEP_LABELS[progressStep]}
-          </p>
+        <p className="mt-3 font-mono text-xs text-[#8992aa]">
+          {STEP_LABELS[progressStep]}
+        </p>
 
-          <ol className="mt-6 space-y-3">
-            {PHASES.map((phase, index) => {
-              const complete = index < currentPhase;
-              const active =
-                index === currentPhase &&
-                progressStep !== "complete" &&
-                progressStep !== "failed";
-              return (
-                <li
-                  key={phase.key}
-                  aria-current={active ? "step" : undefined}
-                  className="flex items-center gap-3"
+        <ol className="mt-6 grid gap-2.5">
+          {PHASES.map((phase, index) => {
+            const complete = index < currentPhase;
+            const active =
+              index === currentPhase &&
+              progressStep !== "complete" &&
+              progressStep !== "failed";
+            return (
+              <li
+                key={phase.key}
+                aria-current={active ? "step" : undefined}
+                className={`flex items-center gap-3 rounded-[13px] border px-3.5 py-2.5 transition-colors ${
+                  active
+                    ? "border-[#83f0bd]/30 bg-[#45d6a0]/10"
+                    : complete
+                      ? "border-[#56d6a8]/20 bg-[#2fa67e]/8"
+                      : "border-[#bde2d8]/10 bg-white/[0.02]"
+                }`}
+              >
+                <span
+                  className={`grid h-6 w-6 shrink-0 place-items-center rounded-[8px] border font-mono text-[10px] font-bold ${
+                    complete
+                      ? "border-[#56d6a8]/35 bg-[#2fa67e]/15 text-[#6de0b5]"
+                      : active
+                        ? "border-[#83f0bd]/45 bg-[#45d6a0]/20 text-[#83f0bd]"
+                        : "border-[#bde2d8]/15 bg-white/[0.03] text-[#667771]"
+                  }`}
                 >
-                  <span
-                    className={`grid h-6 w-6 shrink-0 place-items-center rounded-full border font-mono text-[10px] ${
-                      complete
-                        ? "border-emerald-700 bg-emerald-950 text-emerald-300"
-                        : active
-                          ? "border-emerald-500 bg-emerald-950/50 text-emerald-200"
-                          : "border-zinc-700 bg-[#0d0d0f] text-zinc-600"
-                    }`}
-                  >
-                    {complete ? "✓" : index + 1}
+                  {complete ? "✓" : index + 1}
+                </span>
+                <span
+                  className={`text-xs font-semibold ${
+                    active
+                      ? "text-[#f2f4fb]"
+                      : complete
+                        ? "text-[#b5f2db]"
+                        : "text-[#68728b]"
+                  }`}
+                >
+                  {phase.label}
+                </span>
+                {active ? (
+                  <span className="ml-auto rounded-[8px] border border-[#83f0bd]/25 bg-[#45d6a0]/15 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[#83f0bd]">
+                    En cours
                   </span>
-                  <span
-                    className={`text-sm ${
-                      active
-                        ? "text-zinc-100"
-                        : complete
-                          ? "text-zinc-400"
-                          : "text-zinc-600"
-                    }`}
-                  >
-                    {phase.label}
+                ) : complete ? (
+                  <span className="ml-auto rounded-[8px] border border-[#56d6a8]/20 bg-[#2fa67e]/10 px-2 py-0.5 font-mono text-[10px] font-bold text-[#6de0b5]">
+                    OK
                   </span>
-                  {active ? (
-                    <span className="ml-auto font-mono text-[10px] uppercase tracking-wider text-emerald-400">
-                      En cours
-                    </span>
-                  ) : null}
-                </li>
-              );
-            })}
-          </ol>
-        </section>
+                ) : null}
+              </li>
+            );
+          })}
+        </ol>
+      </section>
 
-        {readiness ? <AiReadinessCard result={readiness} /> : null}
-      </div>
+      {readiness ? <AiReadinessCard result={readiness} /> : null}
     </div>
   );
 }

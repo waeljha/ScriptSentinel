@@ -24,9 +24,14 @@ from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import db_session_dep, get_current_tenant, get_storage_client
+from app.api.deps import (
+    db_session_dep,
+    get_current_tenant,
+    get_optional_tenant,
+    get_storage_client,
+)
 from app.api.schemas import SignedArtifactUrlResponse
-from app.api.security import hash_api_key, verify_local_artifact_signature
+from app.api.security import verify_local_artifact_signature
 from app.config import Settings, get_settings
 from app.db.models import AuditRun, Store, Tenant
 from app.db.session import get_db_manager
@@ -79,7 +84,11 @@ async def _enforce_local_audit_ttl_and_tenant(
             session: AsyncSession = await anext(gen)
             try:
                 await _check_run_access_in_session(
-                    session, settings, public_token=public_token, x_api_key=x_api_key
+                    request,
+                    session,
+                    settings,
+                    public_token=public_token,
+                    x_api_key=x_api_key,
                 )
             finally:
                 await gen.aclose()
@@ -90,7 +99,11 @@ async def _enforce_local_audit_ttl_and_tenant(
             )
             async with session_factory() as session:
                 await _check_run_access_in_session(
-                    session, settings, public_token=public_token, x_api_key=x_api_key
+                    request,
+                    session,
+                    settings,
+                    public_token=public_token,
+                    x_api_key=x_api_key,
                 )
     except OperationalError:
         # Standalone local-storage unit tests without initialized SQL tables degrade cleanly
@@ -98,6 +111,7 @@ async def _enforce_local_audit_ttl_and_tenant(
 
 
 async def _check_run_access_in_session(
+    request: Request,
     session: AsyncSession,
     settings: Settings,
     *,
@@ -110,25 +124,14 @@ async def _check_run_access_in_session(
     if run is None:
         return
 
-    caller_tenant: Tenant | None = None
-    if x_api_key and x_api_key.strip():
-        key_hash = hash_api_key(x_api_key.strip())
-        caller_tenant = (
-            await session.execute(
-                select(Tenant).where(
-                    Tenant.api_key_hash == key_hash,
-                    Tenant.is_active.is_(True),
-                )
-            )
-        ).scalar_one_or_none()
-        if caller_tenant is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid or inactive API key.",
-            )
+    caller_tenant = await get_optional_tenant(
+        request=request,
+        session=session,
+        x_api_key=x_api_key,
+    )
 
-    # Anti-IDOR: an authenticated tenant cannot access another tenant's store run artifact
-    if caller_tenant is not None and run.tenant_id is not None and caller_tenant.id != run.tenant_id:
+    # Strict tenant isolation: tenant-owned run artifacts are NEVER publicly readable anonymously
+    if run.tenant_id is not None and (caller_tenant is None or caller_tenant.id != run.tenant_id):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Artifact not found.",
@@ -205,7 +208,64 @@ async def get_public_artifact(
     return FileResponse(
         path=candidate,
         media_type=_media_type_for_path(candidate),
-        headers={"Cache-Control": "private, max-age=900"},
+        headers={"Cache-Control": "private, no-store"},
+    )
+
+
+@router.get("/private/{artifact_path:path}")
+async def get_private_artifact(
+    artifact_path: str,
+    settings: Annotated[Settings, Depends(get_settings)],
+    exp_ts: Annotated[int | None, Query()] = None,
+    sig: Annotated[str | None, Query()] = None,
+) -> FileResponse:
+    """Serve a local private tenant/baseline artifact ONLY with a valid short-lived HMAC signature."""
+    if not artifact_path or "\\" in artifact_path:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Artifact not found.",
+        )
+
+    clean_key = artifact_path.lstrip("/")
+    if not clean_key.startswith(("private/", "baselines/")):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Artifact not found.",
+        )
+
+    if (
+        sig is None
+        or exp_ts is None
+        or not verify_local_artifact_signature(
+            clean_key,
+            secret_key=settings.secret_key,
+            expires_at_ts=exp_ts,
+            signature=sig,
+        )
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Valid signed artifact URL required to access private evidence.",
+        )
+
+    storage_root = Path(settings.local_storage_dir).resolve()
+    candidate = (storage_root / clean_key).resolve()
+    if candidate == storage_root or not candidate.is_relative_to(storage_root):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Artifact not found.",
+        )
+
+    if not candidate.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Artifact not found.",
+        )
+
+    return FileResponse(
+        path=candidate,
+        media_type=_media_type_for_path(candidate),
+        headers={"Cache-Control": "private, no-store"},
     )
 
 
