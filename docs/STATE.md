@@ -1,5 +1,5 @@
-- Fait : ALL 5 PHASES DONE — Phase 1 (`5a04e58` sécurité P0/quotas/IP trust/CSP async), Phase 2 (`d58e257` auth cookie HttpOnly/AES-256-GCM/clés scoppées), Phase 3 (`1ea8f9c` onboarding/démo statique/RGPD/UX), Phase 4 (`721c8f3` N+1 `/agency`/PDF co-brandé/équipe/WCAG AA/`/security`), Phase 5 (`backend/scripts/benchmark_shopify.py` + suite finale: Alembic `0010`, `ruff`/`mypy` 71 fichiers, `pytest -v` 177/177, `tsc`/`vitest` 27/27/`next build` 9/9 OK).
-- En cours : Aucun (toutes les 5 phases validées et commitées).
+- Fait : ALL 5 PHASES DONE (`8537fde`) + `start.bat` tout-en-un durci (vérif `uv`/`npm`, cleanup ports 8000/3000, bootstrap `backend\.env`, sync Python/Playwright/`node_modules` si absents, migrations Alembic `0010`, lancement API/Web avec attente HTTP + `pause` sur erreur).
+- En cours : Aucun.
 - Bloqué : Aucun.
-- Prochain checkpoint : Provisionnement clés prod (`SECRET_KEY`, `TRUSTED_PROXY_IPS`, `STRIPE_*`, `RESEND_API_KEY`, `TURNSTILE_SECRET_KEY`, `S3_*`) + exécution terrain `benchmark_shopify.py` sur boutiques Shopify réelles.
+- Prochain checkpoint : Lancer `start.bat` (dev local) ou provisionner clés prod (`SECRET_KEY`, `TRUSTED_PROXY_IPS`, `STRIPE_*`, `RESEND_API_KEY`, `TURNSTILE_SECRET_KEY`, `S3_*`) + benchmark terrain.
 - Risques P0/P1 : Zéro risque P0/P1 ouvert dans le code ; activer `TRUSTED_PROXY_IPS` et `SECRET_KEY` (>=32 car.) avant déploiement production.
