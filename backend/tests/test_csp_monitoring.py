@@ -319,6 +319,15 @@ async def test_csp_collector_formats_grouping_sanitization_triage_and_isolation(
     r_new = await client.post(f"/api/v1/csp/collect/{new_token}", json=legacy_payload)
     assert r_new.status_code == 202
 
+    # 8. Guided onboarding test violation endpoint injects a realistic synthetic violation
+    test_viol = await client.post(
+        f"/api/v1/stores/{store_a}/csp/test-violation",
+        headers={"X-API-Key": key_a},
+    )
+    assert test_viol.status_code == 202
+    assert test_viol.json()["accepted"] == 1
+    assert test_viol.json()["new_groups"] == 1
+
 
 async def test_team_alerts_slack_teams_webhook_hmac_and_anti_noise(
     csp_env: dict[str, Any],

@@ -374,7 +374,7 @@ describe("Agency Multi-Store Fleet View", () => {
       ).toBeInTheDocument();
       expect(screen.getByText("Sain (0 anomalie)")).toBeInTheDocument();
       expect(
-        screen.getByText("Isolé (Anti-Bot Cloudflare)")
+        screen.getByText("Protection anti-bot (Cloudflare)")
       ).toBeInTheDocument();
       expect(screen.getByText("Email Resend")).toBeInTheDocument();
       expect(screen.getByText("Webhook Slack")).toBeInTheDocument();

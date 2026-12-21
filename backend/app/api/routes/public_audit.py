@@ -376,15 +376,11 @@ async def get_public_trial_status(
         )
 
     client_ip = extract_client_ip(request, settings=settings)
-    device_fp = request.headers.get("x-device-fingerprint")
-    gpu_fp = request.headers.get("x-gpu-fingerprint")
     cookie_hash = extract_verified_cookie_hash(request, settings.secret_key)
     existing = await find_existing_trial(
         session,
         settings=settings,
         client_ip=client_ip,
-        device_fingerprint=device_fp,
-        gpu_fingerprint=gpu_fp,
         cookie_token_hash=cookie_hash,
     )
     if existing is None:
@@ -435,8 +431,6 @@ async def create_public_audit(
 
     now = datetime.now(UTC)
     frontend_base = settings.frontend_url.rstrip("/")
-    device_fp = payload.device_fingerprint or request.headers.get("x-device-fingerprint")
-    gpu_fp = payload.gpu_fingerprint or request.headers.get("x-gpu-fingerprint")
     cookie_hash = extract_verified_cookie_hash(request, settings.secret_key)
     is_paid_tenant = _is_paid_active_tenant(caller_tenant)
     enforce_trial = settings.is_free_trial_enforced and not is_paid_tenant
@@ -451,14 +445,12 @@ async def create_public_audit(
                 detail=eligibility.reason or "Quota mensuel atteint pour ce compte gratuit.",
             )
 
-    # 2b. Strict 1-free-audit enforcement per IP / GPU / device fingerprint / signed cookie
+    # 2b. RGPD-clean 1-free-audit enforcement via IP + technical signed HttpOnly cookie
     if enforce_trial:
         existing_trial = await find_existing_trial(
             session,
             settings=settings,
             client_ip=client_ip,
-            device_fingerprint=device_fp,
-            gpu_fingerprint=gpu_fp,
             cookie_token_hash=cookie_hash,
         )
         if existing_trial is not None:
@@ -503,8 +495,6 @@ async def create_public_audit(
                 settings=settings,
                 run=recent_run,
                 client_ip=client_ip,
-                device_fingerprint=device_fp,
-                gpu_fingerprint=gpu_fp,
                 cookie_token_hash=new_cookie_hash,
             )
             set_trial_cookie(response, cookie_val, settings)
@@ -563,8 +553,6 @@ async def create_public_audit(
             settings=settings,
             run=run,
             client_ip=client_ip,
-            device_fingerprint=device_fp,
-            gpu_fingerprint=gpu_fp,
             cookie_token_hash=new_cookie_hash,
         )
         set_trial_cookie(response, cookie_val, settings)

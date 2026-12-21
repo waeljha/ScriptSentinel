@@ -1,5 +1,5 @@
-- Fait : Phase 2/5 DONE — crypto AES-256-GCM `v2:` (`cryptography`, compat `v1:`), webhooks Slack chiffrés au repos + masqués en lecture, migration Alembic `0009` (`users`, `user_sessions`, `api_keys`), endpoints `/api/v1/auth/*` (cookie `HttpOnly`, PBKDF2-SHA256, magic-link 15m), clés API scoppées `full`/`ci:pr_check` + rotation/révocation, UI auth sans `localStorage` + Paramètres Clés API (`ruff`/`mypy`/161 tests + `tsc`/`vitest` 22/22 + `next build` OK).
-- En cours : Passage à la Phase 3/5 (Onboarding, démo statique sans piège, RGPD/ePrivacy sans fingerprinting GPU, bouton mobile, nettoyage UX/UI & onboarding CSP).
+- Fait : Phase 3/5 DONE — marque ScriptSentinel unifiée, formulaire audit Hero, rapports démo statiques `/audit/demo` sans consommer l'essai, suppression WebGL/GPU fingerprinting (Turnstile+IP+cookie minimal), bouton login mobile, sidebar/messages nettoyés (`Protection anti-bot`), checklist CSP 3 étapes + `POST /csp/test-violation` (`ruff`/`mypy`/20 tests + `tsc`/`vitest` 24/24 + `next build` OK).
+- En cours : Passage à la Phase 4/5 (Pack Agence, perf N+1 `/agency`, PDF co-brandé + rôles équipe, unification alertes, WCAG AA & page `/security`).
 - Bloqué : Aucun.
-- Prochain checkpoint : Phase 3/5 — unifier ScriptSentinel, formulaire Hero, `/audit/demo` sans brûler l'essai, retirer WebGL/GPU fingerprinting, nettoyer sidebar & messages d'erreur, checklist CSP 3 étapes + violation test.
-- Risques P0/P1 : Aucun bloquant (`0009_auth_sessions_and_scoped_api_keys (head)` appliquée).
+- Prochain checkpoint : Phase 4/5 — `include_latest_run` sur `GET /api/v1/stores`, migration `0010` branding tenant + endpoints membres équipe, PDF co-brandé, alertes unifiées, audit WCAG AA (labels, tablists clavier, focus-trap modales, contrastes `#9bb0a7`+, min `12px`), page `/security`.
+- Risques P0/P1 : Aucun bloquant (HEAD prêt pour Phase 4).

@@ -1,26 +1,35 @@
 import React from "react";
 import type { Metadata } from "next";
-import { Inter, Newsreader } from "next/font/google";
+import { DM_Sans, Manrope, Space_Grotesk } from "next/font/google";
 import "./globals.css";
-import { Navbar } from "@/components/navbar";
+import { AppShell } from "@/components/shell/app-shell";
+import { WorkspaceProvider } from "@/components/shell/workspace-context";
 
-const inter = Inter({
+const dmSans = DM_Sans({
   subsets: ["latin"],
-  variable: "--font-sans",
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-dm-sans",
   display: "swap",
 });
 
-const newsreader = Newsreader({
+const manrope = Manrope({
   subsets: ["latin"],
-  variable: "--font-serif",
+  weight: ["400", "500", "600", "700", "800"],
+  variable: "--font-manrope",
   display: "swap",
-  style: ["normal", "italic"],
+});
+
+const spaceGrotesk = Space_Grotesk({
+  subsets: ["latin"],
+  weight: ["500", "600", "700"],
+  variable: "--font-space-grotesk",
+  display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "ScriptSentinel — Surveillance synthétique Shopify Zero-Footprint",
+  title: "ScriptSentinel — La santé de votre boutique Shopify, en un regard",
   description:
-    "Détection de Checkout Hijacking, audit Shopify Script Tags du 1er mars 2027, intégrité SHA-256 et preuve vidéo WebM pour marchands et agences Shopify.",
+    "Détection de Checkout Hijacking, audit Shopify Script Tags du 1er mars 2027, intégrité SHA-256, AI Readiness et preuve vidéo WebM pour marchands et agences Shopify.",
 };
 
 export default function RootLayout({
@@ -29,28 +38,14 @@ export default function RootLayout({
   children: React.ReactNode;
 }): React.ReactElement {
   return (
-    <html lang="fr" className={`${inter.variable} ${newsreader.variable}`}>
-      <body className="min-h-screen flex flex-col bg-[#fbfbfd] text-[#12141c]">
-        <Navbar />
-        <main className="flex-1">{children}</main>
-        <footer className="bg-wren-night text-slate-300 py-16 mt-20">
-          <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-6 px-4 text-xs sm:flex-row sm:px-6 lg:px-8">
-            <div className="flex flex-col items-center sm:items-start gap-1.5">
-              <span className="font-serif text-2xl font-normal text-white">
-                ScriptSentinel
-              </span>
-              <p className="text-slate-400">
-                © {new Date().getFullYear()} ScriptSentinel — Surveillance
-                synthétique Shopify Zero-Footprint (Mobile 390×844 &amp; Desktop
-                1280×800).
-              </p>
-            </div>
-            <p className="text-slate-400 text-center sm:text-right max-w-md">
-              Arrêt strict avant paiement • Protection Anti-SSRF • Prêt pour
-              l&apos;échéance Script Tags du 1er mars 2027.
-            </p>
-          </div>
-        </footer>
+    <html
+      lang="fr"
+      className={`dark ${dmSans.variable} ${manrope.variable} ${spaceGrotesk.variable}`}
+    >
+      <body className="min-h-screen antialiased selection:bg-[#83f0bd]/25 selection:text-[#eef5f1]">
+        <WorkspaceProvider>
+          <AppShell>{children}</AppShell>
+        </WorkspaceProvider>
       </body>
     </html>
   );

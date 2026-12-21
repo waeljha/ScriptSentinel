@@ -75,7 +75,9 @@ describe("InstantAuditForm", () => {
     fireEvent.submit(screen.getByLabelText("Formulaire d'audit Shopify gratuit"));
 
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("Impossible de joindre l'API ScriptSentinel");
+    expect(alert.textContent).toContain("Service momentanément indisponible");
+    expect(alert.textContent).not.toContain("8000");
+    expect(alert.textContent).not.toContain("FastAPI");
     expect(alert.textContent).not.toBe("Failed to fetch");
     expect(pushMock).not.toHaveBeenCalled();
   });

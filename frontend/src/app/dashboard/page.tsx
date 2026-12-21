@@ -622,11 +622,13 @@ export default function ClientDashboardPage(): React.ReactElement {
             </CardContent>
           </Card>
 
-          <AlertsStatusCard
-            tenant={tenant}
-            selectedStore={selectedStore}
-            incidents={incidents}
-          />
+          <div id="alertes">
+            <AlertsStatusCard
+              tenant={tenant}
+              selectedStore={selectedStore}
+              incidents={incidents}
+            />
+          </div>
         </div>
 
         {/* Selected Store Runs & Incidents */}
@@ -705,7 +707,7 @@ export default function ClientDashboardPage(): React.ReactElement {
                         [
                           ["all", "Tous"],
                           ["healthy", "Normal"],
-                          ["bot_challenge", "bot_challenge"],
+                          ["bot_challenge", "Protection anti-bot"],
                           ["incident_detected", "Incident"],
                         ] as const
                       ).map(([filterKey, label]) => (
@@ -713,10 +715,10 @@ export default function ClientDashboardPage(): React.ReactElement {
                           key={filterKey}
                           type="button"
                           onClick={() => setRunFilter(filterKey)}
-                          className={`rounded-[8px] px-2.5 py-1 text-[10px] font-semibold transition-all ${
+                          className={`rounded-[8px] px-2.5 py-1 text-xs font-semibold transition-all ${
                             runFilter === filterKey
                               ? "bg-[#9379ff]/20 text-[#e5e1ff]"
-                              : "text-[#818ba2] hover:text-white"
+                              : "text-[#9bb0a7] hover:text-white"
                           }`}
                         >
                           {label}

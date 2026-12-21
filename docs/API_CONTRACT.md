@@ -4,8 +4,8 @@ Mirror strictly between `backend/app/api/schemas.py` and `frontend/src/lib/types
 
 ## Public Endpoints
 - `GET /health` -> `HealthResponse` (`status`, `environment`, `database`, `timestamp`).
-- `GET /api/v1/public/trial-status` -> `PublicTrialStatusResponse` (`limit`, `used`, `remaining_audits`, `existing_public_token?`, `existing_store_domain?`, `existing_report_url?`). Evaluates IP, `X-Device-Fingerprint`, `X-Gpu-Fingerprint`, and signed `ss_trial_id` HttpOnly cookie.
-- `POST /api/v1/public/audit` -> Req `PublicAuditCreateRequest` (`store_url`, `turnstile_token?`, `device_fingerprint?`, `gpu_fingerprint?`, `wait` ignored/async) -> Res `PublicAuditCreateResponse` (`run_id`, `public_token`, `status`, `store_url`, `store_domain`, `report_url`, `deduplicated`, `expires_at?`, `created_at`). Protected by 1-free-audit trial guard (bypassed only by active/trialing paid subscribers; Free tenants remain subject to trial guard, monthly quota, and rate limits), rate-limit (using `TRUSTED_PROXY_IPS`-validated client IP), 15m dedup, Turnstile, Redis lock `SET lock:store:{id} 1 NX EX 300`.
+- `GET /api/v1/public/trial-status` -> `PublicTrialStatusResponse` (`limit`, `used`, `remaining_audits`, `existing_public_token?`, `existing_store_domain?`, `existing_report_url?`). Evaluates trusted-proxy IP and minimal technical signed `ss_trial_id` HttpOnly cookie (zero WebGL/GPU fingerprinting for RGPD/ePrivacy compliance).
+- `POST /api/v1/public/audit` -> Req `PublicAuditCreateRequest` (`store_url`, `turnstile_token?`, `wait` ignored/async) -> Res `PublicAuditCreateResponse` (`run_id`, `public_token`, `status`, `store_url`, `store_domain`, `report_url`, `deduplicated`, `expires_at?`, `created_at`). Protected by 1-free-audit trial guard via Turnstile + trusted-proxy IP + minimal technical `ss_trial_id` cookie (bypassed only by active/trialing paid subscribers; Free tenants remain subject to trial guard, monthly quota, and rate limits), 15m dedup, Redis lock `SET lock:store:{id} 1 NX EX 300`.
 - `GET /api/v1/public/audit/{token}` -> `PublicAuditReportResponse` (includes `deprecated_script_tag_apps`, `scripts`, `incidents`, `ai_diagnosis?`, `ai_readiness?`, `report_payload`, `partial_results` (`{ ai_readiness? }`), `progress_step`, `progress_percent`, `expires_at?`). Tenant-owned runs (`tenant_id != null`) strictly require owner `X-API-Key` (returns `404` otherwise).
 - Signed artifact URL endpoints (`backend/app/api/routes/artifacts.py`, private R2 bucket, zero anonymous public bucket reads):
   - `GET /api/v1/artifacts/public/{artifact_path}` (local dev signed stream for public audits; tenant-owned runs require owner auth).
@@ -34,6 +34,7 @@ Mirror strictly between `backend/app/api/schemas.py` and `frontend/src/lib/types
 - `/api/v1/stores/{store_id}/csp`:
   - `GET /overview` -> `CspOverviewResponse` (hosted collector URL, grouping rule explanation, alert threshold/cooldown, KPIs, honest coverage summary, and copy-ready snippets for HTTP, Cloudflare, Vercel, Netlify, GitHub Actions).
   - `POST /rotate-token` -> `CspOverviewResponse` (rotates collector secret token, invalidating the prior URL immediately).
+  - `POST /test-violation` -> `CspCollectorIngestResponse` (injects a synthetic test CSP violation for 1-click guided onboarding verification).
   - `PATCH /settings` -> `CspSettingsUpdateRequest` -> `CspOverviewResponse` (`csp_alert_threshold`, `csp_alert_cooldown_minutes`).
   - `GET /violations` -> `CspViolationListResponse` (filterable by `status`, `directive`, `disposition`, `search`, `limit`, `offset`; returns grouped violations and available directive facets).
   - `PATCH /violations/{group_id}` -> `CspViolationTriageUpdateRequest` -> `CspViolationGroupResponse` (updates triage `status` and `triage_notes`).

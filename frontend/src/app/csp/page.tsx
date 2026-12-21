@@ -12,6 +12,10 @@ import { CspAlertsPanel } from "@/components/csp/csp-alerts-panel";
 import { CspCollectorPanel } from "@/components/csp/csp-collector-panel";
 import { CspCoverageCard } from "@/components/csp/csp-coverage-card";
 import { CspGitHubPanel } from "@/components/csp/csp-github-panel";
+import {
+  CspCredentialsExplainer,
+  CspOnboardingChecklist,
+} from "@/components/csp/csp-onboarding-checklist";
 import { CspPatchPanel } from "@/components/csp/csp-patch-panel";
 import { CspViolationsTable } from "@/components/csp/csp-violations-table";
 import { TenantAuthPanel } from "@/components/tenant-auth-panel";
@@ -31,6 +35,7 @@ import {
   listStores,
   rotateCspToken,
   runCspPrCheck,
+  sendTestCspViolation,
   testAlertDestination,
   updateAlertDestination,
   updateCspSettings,
@@ -98,6 +103,7 @@ export default function CspMonitoringPage(): React.ReactElement {
   const [loading, setLoading] = useState(false);
   const [rotating, setRotating] = useState(false);
   const [fetchingLive, setFetchingLive] = useState(false);
+  const [sendingTestViolation, setSendingTestViolation] = useState(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [bannerInfo, setBannerInfo] = useState<string | null>(null);
 
@@ -404,22 +410,47 @@ export default function CspMonitoringPage(): React.ReactElement {
     return res;
   }
 
+  async function handleSendTestViolation(): Promise<void> {
+    if (!isAuthenticated || !selectedStoreId) return;
+    setSendingTestViolation(true);
+    setBannerError(null);
+    setBannerInfo(null);
+    try {
+      const res = await sendTestCspViolation(apiKey, selectedStoreId);
+      setBannerInfo(
+        `Violation CSP de test reçue (${res.accepted} rapport accepté, ${res.new_groups} groupe créé).`
+      );
+      await loadStoreCspData(apiKey, selectedStoreId);
+    } catch (err) {
+      setBannerError(
+        err instanceof Error
+          ? err.message
+          : "Impossible d'envoyer la violation CSP de test."
+      );
+    } finally {
+      setSendingTestViolation(false);
+    }
+  }
+
   return (
     <div className="space-y-5">
       {/* Header */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
-          <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.9px] text-[#8b95ad]">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.8px] text-[#9bb0a7]">
             <span className="h-1.5 w-1.5 rounded-full bg-[#57d6a8] shadow-[0_0_9px_rgba(87,214,168,0.8)]" />
-            Monitoring CSP <span className="text-[#58637a]">/</span> Collecte
-            production &amp; Triage
+            Options avancées <span className="text-[#7c9087]">/</span> CSP
+            Headless &amp; Cloudflare (Bêta)
           </div>
-          <h1 className="mt-2 font-display text-3xl font-bold tracking-[-0.04em] text-[#f3f4fa]">
-            Content Security Policy
-          </h1>
-          <p className="mt-1 text-xs text-[#8790a7]">
+          <div className="mt-2 flex flex-wrap items-center gap-2.5">
+            <h1 className="font-display text-3xl font-bold tracking-[-0.04em] text-[#f3f4fa]">
+              CSP Headless / Cloudflare
+            </h1>
+            <Badge tone="info">Bêta</Badge>
+          </div>
+          <p className="mt-1 text-xs text-[#9bb0a7]">
             Collectez vos violations CSP réelles (report-uri &amp; report-to),
-            regroupez-les proprement et alertez votre équipe sans bruit.
+            regroupez-les par empreinte et générez un patch minimal pour vos PR.
           </p>
         </div>
 
@@ -469,6 +500,18 @@ export default function CspMonitoringPage(): React.ReactElement {
         </div>
       ) : null}
 
+      <div className="rounded-[14px] border border-[#ebbd74]/25 bg-[#a97a2a]/10 px-4 py-3 text-xs text-[#f6deb0]">
+        <strong className="font-semibold text-[#ffe8bd]">
+          Pour boutiques Shopify Headless / Hydrogen ou proxifiées Cloudflare :
+        </strong>{" "}
+        ce module bêta nécessite la maîtrise de vos en-têtes HTTP (Cloudflare,
+        Hydrogen, Vercel ou Netlify). Pour une boutique Shopify Liquid standard,
+        la surveillance synthétique checkout dans le Dashboard suffit sans
+        aucune configuration CSP.
+      </div>
+
+      <CspCredentialsExplainer />
+
       {stores.length === 0 ? (
         <Card>
           <CardContent className="flex flex-col items-center gap-3 py-12 text-center">
@@ -490,6 +533,16 @@ export default function CspMonitoringPage(): React.ReactElement {
         </Card>
       ) : overview ? (
         <>
+          {overview.total_reports_received === 0 ? (
+            <CspOnboardingChecklist
+              overview={overview}
+              sendingTest={sendingTestViolation}
+              onSendTestViolation={handleSendTestViolation}
+              onOpenCollectorTab={() => setActiveTab("collector")}
+              onOpenPatchTab={() => setActiveTab("patch")}
+            />
+          ) : null}
+
           {/* KPI Strip */}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="ss-panel p-4">

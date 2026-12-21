@@ -177,32 +177,16 @@ async def test_free_trial_enforces_ip_gpu_device_and_cookie_signals(
     assert blocked_ip.json()["error"] == "free_trial_exhausted"
     assert blocked_ip.json()["existing_public_token"] == first_token
 
-    # 6. Bypass attempt B: VPN (new IP), incognito (no cookie), SAME GPU fingerprint -> 402
-    blocked_gpu = await client.post(
+    # 6. Legitimate different visitor (different IP, no cookie) -> 202 OK (no GPU/WebGL fingerprinting!)
+    other_user = await client.post(
         "/api/v1/public/audit",
-        headers={"X-Forwarded-For": "198.51.100.77"},
-        json={
-            "store_url": "https://third-shop.com",
-            "gpu_fingerprint": "gpu-nvidia-rtx-4070-hash",
-        },
+        headers={"X-Forwarded-For": "192.0.2.55"},
+        json={"store_url": "https://brand-new-visitor.com"},
     )
-    assert blocked_gpu.status_code == 402
-    assert blocked_gpu.json()["error"] == "free_trial_exhausted"
+    assert other_user.status_code == 202
+    assert other_user.json()["store_domain"] == "brand-new-visitor.com"
 
-    # 7. Bypass attempt C: VPN (new IP) + spoofed GPU, SAME device fingerprint -> 402
-    blocked_fp = await client.post(
-        "/api/v1/public/audit",
-        headers={"X-Forwarded-For": "198.51.100.88"},
-        json={
-            "store_url": "https://fourth-shop.com",
-            "device_fingerprint": "fp-device-alpha-001",
-            "gpu_fingerprint": "gpu-spoofed-other",
-        },
-    )
-    assert blocked_fp.status_code == 402
-    assert blocked_fp.json()["error"] == "free_trial_exhausted"
-
-    # 8. Bypass attempt D: VPN (new IP) + no fingerprints, SAME signed cookie -> 402
+    # 7. Bypass attempt B: VPN (new IP) with SAME signed technical cookie -> 402
     client.cookies.set(TRIAL_COOKIE_NAME, signed_cookie)
     blocked_cookie = await client.post(
         "/api/v1/public/audit",
@@ -212,19 +196,6 @@ async def test_free_trial_enforces_ip_gpu_device_and_cookie_signals(
     client.cookies.clear()
     assert blocked_cookie.status_code == 402
     assert blocked_cookie.json()["error"] == "free_trial_exhausted"
-
-    # 9. Legitimate different visitor (different IP, GPU, device, no cookie) -> 202 OK
-    other_user = await client.post(
-        "/api/v1/public/audit",
-        headers={"X-Forwarded-For": "192.0.2.55"},
-        json={
-            "store_url": "https://brand-new-visitor.com",
-            "device_fingerprint": "fp-device-beta-002",
-            "gpu_fingerprint": "gpu-apple-m3-hash",
-        },
-    )
-    assert other_user.status_code == 202
-    assert other_user.json()["store_domain"] == "brand-new-visitor.com"
 
 
 @pytest.mark.asyncio

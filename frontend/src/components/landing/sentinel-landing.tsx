@@ -16,6 +16,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
+import { InstantAuditForm } from "@/components/instant-audit-form";
 import { RecentAuditsStrip } from "@/components/recent-audits-strip";
 import { useWorkspace } from "@/components/shell/workspace-context";
 import { authLogin, authRequestMagicLink } from "@/lib/api";
@@ -147,14 +148,14 @@ export function SentinelLanding(): React.ReactElement {
         <div className="mx-auto flex min-h-[76px] w-[min(1190px,calc(100%-32px))] items-center justify-between gap-6 sm:w-[min(1190px,calc(100%-48px))]">
           <a
             href="#top"
-            aria-label="Sentinel, accueil"
+            aria-label="ScriptSentinel, accueil"
             className="flex items-center gap-2.5 whitespace-nowrap"
           >
             <span className="ss-brand-mark grid h-9 w-9 place-items-center rounded-[13px]">
               <ShieldCheck className="h-[19px] w-[19px]" />
             </span>
             <span className="font-display text-[15px] font-extrabold tracking-[-0.04em] text-[#83f0bd]">
-              Sentinel
+              ScriptSentinel
             </span>
           </a>
 
@@ -192,7 +193,7 @@ export function SentinelLanding(): React.ReactElement {
             {isLoggedIn ? (
               <Link
                 href="/dashboard"
-                className="ss-btn-quiet hidden min-h-[42px] items-center justify-center rounded-[13px] px-4 text-xs font-bold sm:inline-flex"
+                className="ss-btn-quiet inline-flex min-h-[42px] items-center justify-center rounded-[13px] px-3.5 text-xs font-bold sm:px-4"
               >
                 Mon espace
               </Link>
@@ -200,7 +201,7 @@ export function SentinelLanding(): React.ReactElement {
               <button
                 type="button"
                 onClick={() => setLoginOpen(true)}
-                className="ss-btn-quiet hidden min-h-[42px] items-center justify-center rounded-[13px] px-4 text-xs font-bold sm:inline-flex"
+                className="ss-btn-quiet inline-flex min-h-[42px] items-center justify-center rounded-[13px] px-3.5 text-xs font-bold sm:px-4"
               >
                 Se connecter
               </button>
@@ -221,37 +222,41 @@ export function SentinelLanding(): React.ReactElement {
         {/* Hero Section */}
         <section className="mx-auto grid min-h-[620px] w-[min(1190px,calc(100%-32px))] items-center gap-10 py-14 sm:w-[min(1190px,calc(100%-48px))] lg:grid-cols-[0.91fr_1.09fr] lg:gap-9 lg:py-16">
           <div className="ss-pane-enter relative z-10">
-            <div className="flex items-center gap-2.5 text-[11px] font-semibold text-[#a9d8c3]">
+            <div className="flex items-center gap-2.5 text-xs font-semibold text-[#a9d8c3]">
               <span className="ss-live-dot" />
-              Sentinel veille sur votre boutique Shopify
+              ScriptSentinel veille sur votre boutique Shopify
             </div>
             <h1 className="mt-5 max-w-[630px] font-display text-[44px] font-bold leading-[0.99] tracking-[-0.055em] text-[#f0f7f2] sm:text-[58px] lg:text-[72px]">
               Votre boutique,
               <br />
               <em className="not-italic text-[#83f0bd]">sous contrôle.</em>
             </h1>
-            <p className="mt-4 max-w-[500px] text-sm leading-[1.75] text-[#98a8a2] sm:text-[15px]">
-              Scripts, applications et parcours acheteur : voyez ce qui se passe
-              sur votre boutique Shopify avant que vos clients ne le ressentent.
+            <p className="mt-4 max-w-[500px] text-sm leading-[1.75] text-[#b2c3bc] sm:text-[15px]">
+              Scripts tiers, échéance Shopify Mars 2027 et parcours checkout
+              24/7 : détectez les incidents avant vos clients, sans installer de
+              script sur votre thème.
             </p>
-            <div className="mt-7 flex flex-wrap gap-3">
+            <div className="mt-6">
+              <InstantAuditForm />
+            </div>
+            <div className="mt-4 flex flex-wrap gap-3">
               <button
                 type="button"
                 onClick={() => openNewAuditModal()}
-                className="ss-glass ss-btn-primary inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[13px] px-5 text-xs font-bold"
+                className="ss-btn-quiet inline-flex min-h-[42px] items-center justify-center gap-2 rounded-[13px] px-4 text-xs font-bold"
               >
-                <span>Voir la démo gratuite</span>
+                <span>Voir la démo guidée</span>
                 <ArrowRight className="h-4 w-4" />
               </button>
-              <a
-                href="#fonctionnalites"
-                className="ss-btn-quiet inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[13px] px-4 text-xs font-bold"
+              <Link
+                href="/audit/demo?store=theoodie.com"
+                className="ss-btn-quiet inline-flex min-h-[42px] items-center justify-center gap-2 rounded-[13px] px-4 text-xs font-bold"
               >
                 <Sparkles className="h-3.5 w-3.5 text-[#83f0bd]" />
-                <span>Explorer la plateforme</span>
-              </a>
+                <span>Explorer un rapport exemple</span>
+              </Link>
             </div>
-            <div className="mt-8 flex items-center gap-3 text-[11px] text-[#72817b]">
+            <div className="mt-6 flex items-center gap-3 text-xs text-[#9bb0a7]">
               <div className="flex pl-0.5" aria-hidden="true">
                 <span className="grid h-6 w-6 place-items-center rounded-full border-2 border-[#0b1111] bg-gradient-to-br from-[#27795d] to-[#172f32] text-[8px] font-extrabold text-[#dcfff0]">
                   SS
@@ -275,7 +280,7 @@ export function SentinelLanding(): React.ReactElement {
           {/* 3D Tilted Interactive Dashboard Preview */}
           <div
             className="relative min-w-0 [perspective:1000px]"
-            aria-label="Aperçu du tableau de bord Sentinel"
+            aria-label="Aperçu du tableau de bord ScriptSentinel"
           >
             <div
               aria-hidden="true"
@@ -306,7 +311,7 @@ export function SentinelLanding(): React.ReactElement {
                   <span className="ss-brand-mark grid h-[19px] w-[19px] place-items-center rounded-[7px]">
                     <ShieldCheck className="h-2.5 w-2.5" />
                   </span>
-                  Sentinel · Espace client
+                  ScriptSentinel · Espace client
                 </div>
                 <div className="inline-flex items-center gap-1.5 text-[9px] font-bold text-[#8ee8bd]">
                   <span className="h-1.5 w-1.5 rounded-full bg-[#83f0bd] shadow-[0_0_8px_#83f0bd]" />
@@ -320,7 +325,7 @@ export function SentinelLanding(): React.ReactElement {
                     <span className="grid h-4 w-4 place-items-center rounded-[5px] border border-[#81f6be]/30 bg-[#49d69b]/15 text-[#8bf0bd]">
                       <ShieldCheck className="h-2.5 w-2.5" />
                     </span>
-                    Sentinel
+                    ScriptSentinel
                   </div>
                   <div className="mb-1.5 text-[7px] font-extrabold uppercase tracking-wider text-[#62736c]">
                     Workspace
@@ -582,9 +587,9 @@ export function SentinelLanding(): React.ReactElement {
                 <br />
                 Au bon endroit.
               </h2>
-              <p className="mt-3 text-sm leading-relaxed text-[#92a19b]">
-                Sentinel transforme les détails techniques de votre boutique
-                Shopify en décisions simples pour votre équipe.
+              <p className="mt-3 text-sm leading-relaxed text-[#9bb0a7]">
+                ScriptSentinel transforme les détails techniques de votre
+                boutique Shopify en décisions simples pour votre équipe.
               </p>
             </div>
 
@@ -849,20 +854,20 @@ export function SentinelLanding(): React.ReactElement {
             <div className="grid gap-2.5">
               {[
                 {
-                  q: "À quoi sert Sentinel ?",
-                  a: "Sentinel surveille en continu la santé technique de votre boutique Shopify : Checkout Hijacking, Script Tags legacy (échéance 1er mars 2027), intégrité SHA-256, erreurs JavaScript, AI Readiness et parcours acheteur mobile & desktop.",
+                  q: "À quoi sert ScriptSentinel ?",
+                  a: "ScriptSentinel surveille en continu la santé technique de votre boutique Shopify : Checkout Hijacking, Script Tags legacy (échéance 1er mars 2027), intégrité SHA-256, erreurs JavaScript, AI Readiness et parcours acheteur mobile & desktop.",
                 },
                 {
                   q: "Est-ce que la démo analyse vraiment mon site Shopify ?",
-                  a: "Oui. Lorsque vous cliquez sur « Voir la démo », Sentinel vous demande l'URL de votre boutique Shopify et exécute un véritable scan Playwright Chromium (Mobile 390×844 et Desktop 1280×800), avec arrêt strict avant paiement. Chaque utilisateur bénéficie d'un audit gratuit pour tester.",
+                  a: "Oui. Vous pouvez consulter nos rapports exemples sans consommer votre essai, puis lancer 1 audit gratuit complet (Mobile 390×844 et Desktop 1280×800) sur votre propre boutique Shopify, avec arrêt strict avant paiement.",
                 },
                 {
                   q: "Dois-je installer un script ou donner un accès Admin Shopify ?",
-                  a: "Non. Sentinel est 100 % Zero-Footprint : aucun code ajouté à votre thème, aucun impact sur vos performances et aucune autorisation OAuth Shopify requise.",
+                  a: "Non. ScriptSentinel est 100 % Zero-Footprint : aucun code ajouté à votre thème, aucun impact sur vos performances et aucune autorisation OAuth Shopify requise.",
                 },
                 {
                   q: "Comment surveiller plusieurs boutiques ou relancer des audits ?",
-                  a: "Créez un compte depuis l'espace client (/dashboard) pour obtenir votre clé API, activer la surveillance planifiée 24/7 (toutes les 6 h, 1 h ou 15 min) et recevoir des alertes Email / Slack.",
+                  a: "Créez un compte depuis l'espace client (/dashboard) avec votre email et mot de passe pour activer la surveillance planifiée 24/7 (toutes les 6 h, 1 h ou 15 min) et recevoir des alertes Email / Slack.",
                 },
               ].map((item) => (
                 <details
@@ -931,11 +936,11 @@ export function SentinelLanding(): React.ReactElement {
               <ShieldCheck className="h-4 w-4" />
             </span>
             <span className="font-display text-xs font-extrabold text-[#83f0bd]">
-              Sentinel
+              ScriptSentinel
             </span>
           </a>
-          <span className="text-[11px] text-[#718179]">
-            © Sentinel · Surveillance synthétique Shopify Zero-Footprint
+          <span className="text-xs text-[#9bb0a7]">
+            © ScriptSentinel · Surveillance synthétique Shopify Zero-Footprint
           </span>
           <nav
             aria-label="Pied de page"

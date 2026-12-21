@@ -31,10 +31,7 @@ import type {
   TenantProfile,
 } from "./types";
 import { getStoredApiKey } from "./auth-store";
-import {
-  collectDeviceSignals,
-  recordStoredDemoTrial,
-} from "./device-fingerprint";
+import { recordStoredDemoTrial } from "./device-fingerprint";
 
 const DEFAULT_API_BASE = "http://127.0.0.1:8000";
 
@@ -110,7 +107,7 @@ async function requestJson<T>(
     });
   } catch (err) {
     throw new ApiClientError(
-      "Impossible de joindre l'API ScriptSentinel (port 8000). Vérifiez que le serveur backend FastAPI est démarré.",
+      "Service momentanément indisponible, réessayez dans quelques instants.",
       0,
       {
         code: "network_unreachable",
@@ -157,7 +154,7 @@ async function requestJson<T>(
       response.status === 503 ||
       response.status === 504 ||
       isProxyPlain500
-        ? "L'API ScriptSentinel (port 8000) a échoué ou ne répond pas. Vérifiez les logs du serveur FastAPI."
+        ? "Service momentanément indisponible, réessayez dans quelques instants."
         : `Erreur HTTP ${response.status}`;
     if (typeof body?.detail === "string") {
       detail = body.detail;
@@ -183,20 +180,11 @@ async function requestJson<T>(
 export async function getPublicTrialStatus(
   apiKey?: string | null
 ): Promise<PublicTrialStatus> {
-  const signals = await collectDeviceSignals();
-  const headers: Record<string, string> = {};
-  if (signals.deviceFingerprint) {
-    headers["X-Device-Fingerprint"] = signals.deviceFingerprint;
-  }
-  if (signals.gpuFingerprint) {
-    headers["X-Gpu-Fingerprint"] = signals.gpuFingerprint;
-  }
   const effectiveKey = apiKey !== undefined ? apiKey : getStoredApiKey();
   return requestJson<PublicTrialStatus>("/api/v1/public/trial-status", {
     method: "GET",
     credentials: "include",
     apiKey: effectiveKey,
-    headers,
   });
 }
 
@@ -204,14 +192,6 @@ export async function createPublicAudit(
   storeUrl: string,
   wait = false
 ): Promise<PublicAuditCreateResponse> {
-  const signals = await collectDeviceSignals();
-  const headers: Record<string, string> = {};
-  if (signals.deviceFingerprint) {
-    headers["X-Device-Fingerprint"] = signals.deviceFingerprint;
-  }
-  if (signals.gpuFingerprint) {
-    headers["X-Gpu-Fingerprint"] = signals.gpuFingerprint;
-  }
   const apiKey = getStoredApiKey();
   const created = await requestJson<PublicAuditCreateResponse>(
     "/api/v1/public/audit",
@@ -219,16 +199,9 @@ export async function createPublicAudit(
       method: "POST",
       credentials: "include",
       apiKey,
-      headers,
       body: JSON.stringify({
         store_url: storeUrl,
         wait,
-        ...(signals.deviceFingerprint
-          ? { device_fingerprint: signals.deviceFingerprint }
-          : {}),
-        ...(signals.gpuFingerprint
-          ? { gpu_fingerprint: signals.gpuFingerprint }
-          : {}),
       }),
     }
   );
@@ -803,6 +776,22 @@ export async function fetchLiveCspPolicy(
 ): Promise<CspPatchSuggestion> {
   return requestJson<CspPatchSuggestion>(
     `/api/v1/stores/${encodeURIComponent(storeId)}/csp/fetch-policy`,
+    { method: "POST", apiKey }
+  );
+}
+
+export async function sendTestCspViolation(
+  apiKey: string | null | undefined,
+  storeId: string
+): Promise<{
+  accepted: number;
+  malformed: number;
+  ignored: number;
+  truncated: number;
+  new_groups: number;
+}> {
+  return requestJson(
+    `/api/v1/stores/${encodeURIComponent(storeId)}/csp/test-violation`,
     { method: "POST", apiKey }
   );
 }

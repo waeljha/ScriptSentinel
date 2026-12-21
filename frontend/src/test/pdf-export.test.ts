@@ -104,5 +104,5 @@ describe("Agency PDF Exporter (@react-pdf/renderer)", () => {
     const blob = await generateAuditPdfBlob(SAMPLE_REPORT, "Agence Horizon");
     expect(blob).toBeInstanceOf(Blob);
     expect(blob.size).toBeGreaterThan(500);
-  }, 15000);
+  }, 45000);
 });

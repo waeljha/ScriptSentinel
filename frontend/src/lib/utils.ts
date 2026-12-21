@@ -265,7 +265,7 @@ export function statusLabel(status: RunStatus | string | null | undefined): {
     case "password_protected":
       return { label: "Isolé (/password)", tone: "warning" };
     case "bot_challenge":
-      return { label: "Isolé (Anti-Bot Cloudflare)", tone: "warning" };
+      return { label: "Protection anti-bot (Cloudflare)", tone: "warning" };
     case "pending":
     case "running":
       return { label: "Audit en cours…", tone: "info" };
